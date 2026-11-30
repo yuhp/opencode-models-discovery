@@ -117,7 +117,7 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.endpoint` | `string` | Provider-specific models endpoint as an origin-relative path beginning with `/`. Defaults to `/v1/models` |
 | `provider.<name>.options.modelsDiscovery.timeoutMs` | positive finite `number` | Per-request timeout for the provider's models and provider-specific metadata endpoints. Defaults to `3000` |
 | `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"`, `/api/v1/models` for `"lmstudio"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL |
-| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"litellm"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
+| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"gproxy"`, `"litellm"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
 | `provider.<name>.options.modelsDiscovery.pruneMissing` | `boolean` | OpenCode v2 only. Remove models from the provider's catalog when the provider's models endpoint doesn't list them by `id` or `modelID`, including ones excluded by the filters below. The plugin can't tell config-declared models from built-in ones, so any model it sees is pruned the same way; on OpenCode 2.2.5, models declared in `provider.<name>.models` were applied after the plugin and stayed. A failed refresh reuses the last successful list, and nothing is removed until one succeeds. Defaults to `false` |
 | `provider.<name>.options.modelsDiscovery.models.includeRegex` | `string[]` | Shortcut regex allow-list for discovered model ids only |
@@ -356,12 +356,13 @@ Community provider examples live in [`docs/config_example/`](config_example/).
 
 The generic OpenAI-compatible `/v1/models` endpoint only guarantees a small model list shape. Extra metadata such as context limits, tool calling, reasoning, image input, or structured output is provider-specific, so metadata enrichment is opt-in.
 
-The plugin currently supports ten model info formats:
+The plugin currently supports eleven model info formats:
 
 | Format | Source | Requires `modelInfoEndpoint` | Notes |
 |--------|--------|------------------------------|-------|
 | `"aiproxy"` | AIProxy's discovered `/models` entries plus models.dev | No | Maps inline AIProxy limits, pricing, and declared effort tiers; models.dev supplies general metadata |
 | `"bifrost"` | Fields in Bifrost's `/v1/models` response | No | Reads Bifrost inline limits, modalities, and base pricing when present |
+| `"gproxy"` | Fields in GPROXY's `/v1/models` response and optional catalog endpoint | No | Reads inline limits, modalities, tool parameters, and reasoning levels; optionally supplements missing fields via a single `modelInfoEndpoint` request |
 | `"litellm"` | Provider-specific model info endpoint | No | Uses `/v1/model/info` by default; set `modelInfoEndpoint` to override it |
 | `"models.dev"` | `https://models.dev/models.json` | No | Uses the public models.dev metadata index; supplements reasoning variants from `api.json`; limits advertised inline by the provider take precedence |
 | `"vllm"` | Fields in the provider's `/v1/models` response | No | Reads vLLM-style `max_model_len` when present |
@@ -529,6 +530,37 @@ For each discovered model, the plugin maps Bifrost's reported `context_length`, 
 When Bifrost reports reasoning metadata with `reasoning.supported_efforts`, the plugin maps recognized efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`) to OpenCode reasoning variants and marks the model as reasoning-capable. Other pricing fields, scoped pricing overrides, and tiered pricing are not represented by this format.
 
 When `smartModelName: true` is set for the provider, Bifrost's `normalized_name` is used when it is available. Missing or malformed fields are left unset. The normal unpaginated Bifrost `/v1/models` request returns the complete aggregated list; avoid configuring a `page_size` unless you intentionally want a paged subset.
+
+### GPROXY Model Info
+
+Use `modelInfoFormat: "gproxy"` for a GPROXY or Codex-channel provider. By default, it reads GPROXY's inline metadata directly from the `/v1/models` response without any additional network requests.
+
+```jsonc
+{
+  "providers": {
+    "gproxy": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://gproxy.example/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "gproxy"
+        }
+      }
+    }
+  }
+}
+```
+
+For each discovered model, the plugin maps:
+- `limit.context`: resolved from positive `context_window` and `max_context_window` values (taking the smaller value when both are present);
+- `limit.input` and `limit.output`: from `max_input_tokens` and `max_output_tokens`;
+- `metadataName` (when `smartModelName: true`): from `display_name`;
+- `modalities`: maps `input_modalities` and `output_modalities` (`text`, `audio` [normalizing `speech` to `audio`], `image`, `video`, `pdf`);
+- `toolCall`: inspects `supported_parameters` for `'tools'` or `'tool_choice'`;
+- `reasoning` and reasoning variants: reads advertised effort levels from `reasoning_levels` or `supported_reasoning_levels` (supporting string lists or `[{ effort }]` objects). Advertised efforts are preserved verbatim without case folding or whitelist restriction, generating corresponding OpenCode reasoning variants. An explicit `thinking_supported: false` disables reasoning and suppresses variants.
+
+If a `modelInfoEndpoint` is configured (for example, `/v1/models` or a custom catalog path), the plugin makes a single GET request per discovery run to fetch the catalog and fill in fields that are absent inline. It matches entries by `id` (in `data[]`) or `slug` (in `models[]`), with `data[]` taking precedence on ID collisions. Catalog-only extra models never surface, and inline metadata always takes priority over catalog fields. If the catalog request fails or times out, the plugin degrades gracefully to inline metadata without interrupting discovery.
 
 ### LiteLLM Model Info
 
