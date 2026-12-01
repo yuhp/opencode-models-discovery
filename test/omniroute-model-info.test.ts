@@ -94,4 +94,26 @@ describe('native OmniRoute enricher', () => {
       limit: { context: 128000 },
     })
   })
+
+  it('falls back to max_input_tokens as the context limit when context_length is absent', () => {
+    const result = createOmniRouteEnricher(null).enrich({
+      id: 'openai/gpt-5.6-sol',
+      max_input_tokens: 1050000,
+      max_output_tokens: 128000,
+    }, { filterNonChat: true })
+
+    expect(result.limit).toEqual({ context: 1050000, input: 1050000, output: 128000 })
+  })
+
+  it('skips models whose inline mode is not chat when filterNonChat is enabled', () => {
+    const entry = { id: 'embedder:rnd', mode: 'embedding' }
+
+    expect(createOmniRouteEnricher(null).enrich(entry, { filterNonChat: true }).skip).toBe(true)
+    expect(createOmniRouteEnricher(null).enrich(entry, { filterNonChat: false }).skip).toBeUndefined()
+  })
+
+  it('keeps models without an inline mode even when filterNonChat is enabled', () => {
+    const result = createOmniRouteEnricher(null).enrich({ id: 'z-ai/glm-5.2' }, { filterNonChat: true })
+    expect(result.skip).toBeUndefined()
+  })
 })
