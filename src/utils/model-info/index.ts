@@ -9,6 +9,7 @@ import { createAIProxyEnricher } from './aiproxy'
 import { createOpenRouterEnricher } from './openrouter'
 import { createOllamaEnricher } from './ollama'
 import { createGproxyEnricher } from './gproxy'
+import { createLiteLLMInlineEnricher } from './litellm-inline'
 import { ModelInfoFormat } from '../../types/plugin-config'
 import type { ModelEnricher, ModelEnricherDeferredContext, ModelEnrichmentContext } from '../../core/model-enrichment'
 
@@ -23,6 +24,7 @@ const MODEL_ENRICHERS: Partial<Record<ModelInfoFormat, ModelEnricherFactory>> = 
   [ModelInfoFormat.OmniRoute]: (data) => createOmniRouteEnricher(data),
   [ModelInfoFormat.LMStudio]: (data) => createLMStudioEnricher(data),
   [ModelInfoFormat.LiteLLM]: (data) => createLiteLLMEnricher(data),
+  [ModelInfoFormat.LiteLLMInline]: (data) => createLiteLLMInlineEnricher(data),
   [ModelInfoFormat.AIProxy]: (data) => createAIProxyEnricher(data),
   [ModelInfoFormat.OpenRouter]: (data) => createOpenRouterEnricher(data),
 }

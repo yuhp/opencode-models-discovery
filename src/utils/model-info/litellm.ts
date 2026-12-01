@@ -216,6 +216,14 @@ function getModelInfo(modelInfoById: Map<string, LiteLLMModelInfoEntry>, modelId
   return modelInfoById.get(modelId) ?? modelInfoById.get(modelId.toLowerCase())
 }
 
+export function createLiteLLMModelInfoLookup(
+  data: unknown,
+): (modelId: string) => LiteLLMModelInfoEntry | undefined {
+  const response = data as { data?: LiteLLMModelInfoEntry[] } | undefined
+  const modelInfoById = buildModelInfoMap(Array.isArray(response?.data) ? response.data : [])
+  return (modelId) => getModelInfo(modelInfoById, modelId)
+}
+
 export function createLiteLLMEnricher(
   data: unknown,
 ): ModelEnricher {

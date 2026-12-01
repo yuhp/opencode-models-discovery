@@ -14,6 +14,7 @@ For local inference engines, self-hosted gateways, and metadata enrichment forma
 - **Bifrost**: [Bifrost Model Info](../configuration.md#bifrost-model-info) (`modelInfoFormat: "bifrost"`)
 - **GPROXY**: [GPROXY Model Info](../configuration.md#gproxy-model-info) (`modelInfoFormat: "gproxy"`)
 - **LiteLLM**: [LiteLLM Model Info](../configuration.md#litellm-model-info) (`modelInfoFormat: "litellm"`)
+- **LiteLLM inline**: [LiteLLM Inline Model Info](../configuration.md#litellm-inline-model-info) (`modelInfoFormat: "litellm-inline"`)
 - **LM Studio**: [LM Studio Model Info](../configuration.md#lm-studio-model-info) (`modelInfoFormat: "lmstudio"`)
 - **llama-swap**: [llama-swap Model Info](../configuration.md#llama-swap-model-info) (`modelInfoFormat: "llama-swap"`)
 - **models.dev**: [models.dev Metadata](../configuration.md#modelsdev-metadata) (`modelInfoFormat: "models.dev"`)

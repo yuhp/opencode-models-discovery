@@ -84,8 +84,14 @@ export async function resolveModelInfoEnricher(
   })
   if (deferred) return deferred
 
-  if (format === ModelInfoFormat.LiteLLM || format === ModelInfoFormat.LMStudio) {
-    const defaultEndpoint = format === ModelInfoFormat.LiteLLM ? DEFAULT_LITELLM_ENDPOINT : DEFAULT_LMSTUDIO_ENDPOINT
+  if (
+    format === ModelInfoFormat.LiteLLM ||
+    format === ModelInfoFormat.LiteLLMInline ||
+    format === ModelInfoFormat.LMStudio
+  ) {
+    const defaultEndpoint = format === ModelInfoFormat.LiteLLM || format === ModelInfoFormat.LiteLLMInline
+      ? DEFAULT_LITELLM_ENDPOINT
+      : DEFAULT_LMSTUDIO_ENDPOINT
     const targetEndpoint = options.endpoint ?? defaultEndpoint
     const infoUrl = buildModelInfoURL(context.baseURL, targetEndpoint)
 
