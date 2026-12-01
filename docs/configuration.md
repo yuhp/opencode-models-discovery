@@ -356,7 +356,7 @@ Community provider examples live in [`docs/config_example/`](config_example/).
 
 The generic OpenAI-compatible `/v1/models` endpoint only guarantees a small model list shape. Extra metadata such as context limits, tool calling, reasoning, image input, or structured output is provider-specific, so metadata enrichment is opt-in.
 
-The plugin currently supports eleven model info formats:
+The plugin currently supports twelve model info formats:
 
 | Format | Source | Requires `modelInfoEndpoint` | Notes |
 |--------|--------|------------------------------|-------|
@@ -371,6 +371,7 @@ The plugin currently supports eleven model info formats:
 | `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads OmniRoute inline limits, modalities, and capabilities when present |
 | `"openrouter"` | Fields in OpenRouter's `/v1/models` response | No | Reads OpenRouter inline limits, modalities, pricing, capabilities, and reasoning metadata when present |
 | `"ollama"` | Ollama's `/api/show` per-model endpoint | No | Uses `/api/show` by default; makes one POST per discovered model id; set `modelInfoEndpoint` for another path or a proxy URL |
+| `"localai"` | LocalAI's `/v1/models/capabilities` listing | No | Uses `/v1/models/capabilities` by default; reads `context_size`, declared modalities, and the `chat`/`vision` capability flags; set `modelInfoEndpoint` for another path |
 
 > **Configuration syntax**: All examples below use the primary **OpenCode v2** configuration shape (`providers.<id>.settings.modelsDiscovery`). The discovery options (`enabled`, `modelInfoFormat`, `models`, `smartModelName`, etc.) are identical between versions; for legacy OpenCode v1, place the same options under `provider.<id>.options.modelsDiscovery` (with `plugin: ["opencode-models-discovery"]` and `npm: "@ai-sdk/openai-compatible"`).
 
@@ -684,6 +685,37 @@ Context length is resolved in this order:
 `num_ctx` is preferred because it is the only intentional effective-context signal the model exposes. The `model_info` values are architecture-derived maxima and are used when `num_ctx` is absent or invalid. The plugin does not clamp `num_ctx` to the architecture maximum, and it cannot see server-wide runtime overrides such as `OLLAMA_CONTEXT_LENGTH`. When no value is available, the model keeps the host default context limit.
 
 Capabilities are mapped as follows: `vision` or `images` adds image input, `audio` adds audio input, `thinking` sets `reasoning`, and `tools`, `function_calling`, or `tool_calling` sets `tool_call`. When `filterNonChat` is enabled, a model whose capabilities contain `embedding` but not `completion` is skipped.
+
+### LocalAI Model Info
+
+Use `modelInfoFormat: "localai"` for LocalAI providers. LocalAI's [OI]-compatible `/v1/models` response only contains ids, but its `/v1/models/capabilities` endpoint lists the real limits and modalities for every loaded model, so the plugin makes a single request for the whole catalog instead of one per model.
+
+```jsonc
+{
+  "providers": {
+    "localai": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "localai"
+        }
+      }
+    }
+  }
+}
+```
+
+The endpoint defaults to `/v1/models/capabilities` on the provider base URL origin, so `http://127.0.0.1:8080/v1` becomes `http://127.0.0.1:8080/v1/models/capabilities`. Set `modelInfoEndpoint` only for a non-standard path or a proxy URL. A failed, timed-out, or malformed response only disables enrichment; discovery continues with the host defaults.
+
+Fields are mapped as follows:
+
+- `context_size` sets the context limit; the output limit is the context window capped at the default output token limit, so small windows such as `4096` produce `output: 4096`.
+- `input_modalities` and `output_modalities` set the declared modalities after normalization; the `vision` capability flag adds image input when no modalities are declared.
+- When `filterNonChat` is enabled, a model whose `capabilities` list does not contain `chat` is skipped.
+
+The parser also accepts the object form of `capabilities` (`{ "chat": true, "vision": true }`) used by LocalAI's `/api/models/capabilities`, so either endpoint shape can be pointed at with `modelInfoEndpoint`.
 
 ### models.dev Metadata
 

@@ -16,6 +16,7 @@ For local inference engines, self-hosted gateways, and metadata enrichment forma
 - **LiteLLM**: [LiteLLM Model Info](../configuration.md#litellm-model-info) (`modelInfoFormat: "litellm"`)
 - **LM Studio**: [LM Studio Model Info](../configuration.md#lm-studio-model-info) (`modelInfoFormat: "lmstudio"`)
 - **llama-swap**: [llama-swap Model Info](../configuration.md#llama-swap-model-info) (`modelInfoFormat: "llama-swap"`)
+- **LocalAI**: [LocalAI Model Info](../configuration.md#localai-model-info) (`modelInfoFormat: "localai"`)
 - **models.dev**: [models.dev Metadata](../configuration.md#modelsdev-metadata) (`modelInfoFormat: "models.dev"`)
 - **Ollama**: [Ollama Model Info](../configuration.md#ollama-model-info) (`modelInfoFormat: "ollama"`)
 - **OmniRoute**: [OmniRoute Model Info](../configuration.md#omniroute-model-info) (`modelInfoFormat: "omniroute"`)
