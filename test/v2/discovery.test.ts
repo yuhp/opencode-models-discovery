@@ -285,4 +285,27 @@ describe("V2 provider discovery", () => {
       message: "fetch failed",
     }))
   })
+
+  it("parses modelInfoAliases, dropping malformed entries", () => {
+    const parsed = parseProviderDiscoveryOptions({
+      enabled: true,
+      modelInfoFormat: "models.dev",
+      modelInfoAliases: {
+        "k3.1-pro": " moonshotai/kimi-k3.1-pro ",
+        "kimi-for-coding": "moonshotai/kimi-k2.8-preview",
+        "": "moonshotai/ignored",
+        "bad-number": 42,
+        "bad-blank": "   ",
+      },
+    })!
+
+    expect(parsed.modelInfoAliases).toEqual({
+      "k3.1-pro": "moonshotai/kimi-k3.1-pro",
+      "kimi-for-coding": "moonshotai/kimi-k2.8-preview",
+    })
+
+    expect(parseProviderDiscoveryOptions({ enabled: true, modelInfoAliases: "nope" })!.modelInfoAliases).toBeUndefined()
+    expect(parseProviderDiscoveryOptions({ enabled: true, modelInfoAliases: {} })!.modelInfoAliases).toBeUndefined()
+    expect(parseProviderDiscoveryOptions({ enabled: true })!.modelInfoAliases).toBeUndefined()
+  })
 })

@@ -8,6 +8,19 @@ export interface DiscoveryCacheIdentity {
   readonly endpoint: string
   readonly modelInfoFormat?: string
   readonly modelInfoEndpoint?: string
+  /** Canonical form of the model-info alias map, so alias changes invalidate cached enrichments. */
+  readonly modelInfoAliases?: string
+}
+
+/**
+ * Stable identity string for a model-info alias map. Key order is normalized so
+ * the same aliases always produce the same identity; an empty map is `undefined`.
+ */
+export function serializeModelInfoAliases(aliases?: Readonly<Record<string, string>>): string | undefined {
+  if (!aliases) return undefined
+  const keys = Object.keys(aliases).sort()
+  if (keys.length === 0) return undefined
+  return JSON.stringify(keys.map((key) => [key, aliases[key]]))
 }
 
 export interface DiscoveryCacheEntry {
@@ -51,6 +64,7 @@ export function parseDiscoveryCacheEntry(
     entry.identity.endpoint !== identity.endpoint ||
     !sameOptional(entry.identity.modelInfoFormat, identity.modelInfoFormat) ||
     !sameOptional(entry.identity.modelInfoEndpoint, identity.modelInfoEndpoint) ||
+    !sameOptional(entry.identity.modelInfoAliases, identity.modelInfoAliases) ||
     !isDiscoveryCacheFresh(entry.fetchedAt, ttlSeconds, now) ||
     !Array.isArray(entry.rawModels) ||
     !entry.enrichments || typeof entry.enrichments !== 'object' || Array.isArray(entry.enrichments)) {

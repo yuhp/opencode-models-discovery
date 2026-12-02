@@ -368,7 +368,7 @@ export async function enhanceConfig(
           },
           smartModelName: smartModelNameEnabled,
           enricher: modelInfoEnricher,
-          enrichmentContext: { filterNonChat },
+          enrichmentContext: { filterNonChat, modelInfoAliases: providerDiscoveryConfig.modelInfoAliases },
         })
         for (const draft of drafts) {
           discoveredModels[draft.id] = mapToV1Model(draft)

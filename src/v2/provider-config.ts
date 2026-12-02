@@ -17,6 +17,8 @@ export interface ProviderDiscoveryOptions {
   readonly smartModelName: boolean
   readonly modelInfoFormat?: ModelInfoFormat
   readonly modelInfoEndpoint?: string
+  /** Provider model id → models.dev catalog key; consulted by models.dev-backed formats. */
+  readonly modelInfoAliases?: Readonly<Record<string, string>>
   readonly filterNonChat: boolean
   readonly pruneMissing: boolean
   readonly cache?: {
@@ -67,6 +69,16 @@ function isModelInfoFormat(value: unknown): value is ModelInfoFormat {
   return Object.values(ModelInfoFormat).includes(value as ModelInfoFormat)
 }
 
+function modelInfoAliases(value: unknown): Readonly<Record<string, string>> | undefined {
+  const record = object(value)
+  if (!record) return undefined
+  const entries = Object.entries(record).flatMap(([modelId, target]) =>
+    modelId.length > 0 && typeof target === "string" && target.trim().length > 0
+      ? [[modelId, target.trim()] as const]
+      : [])
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined
+}
+
 export function parseProviderDiscoveryOptions(raw: unknown): ProviderDiscoveryOptions | undefined {
   const value = object(raw)
   if (!value) return undefined
@@ -82,6 +94,7 @@ export function parseProviderDiscoveryOptions(raw: unknown): ProviderDiscoveryOp
   const modelInfoEndpoint = typeof value.modelInfoEndpoint === "string" && value.modelInfoEndpoint.trim().length > 0
     ? value.modelInfoEndpoint.trim()
     : undefined
+  const aliases = modelInfoAliases(value.modelInfoAliases)
 
   // Default filterNonChat to true when LiteLLM or ModelsDev is active, matching V1 behavior
   const filterNonChat = typeof value.filterNonChat === "boolean" ? value.filterNonChat : true
@@ -106,6 +119,7 @@ export function parseProviderDiscoveryOptions(raw: unknown): ProviderDiscoveryOp
     smartModelName: value.smartModelName === true,
     modelInfoFormat,
     modelInfoEndpoint,
+    modelInfoAliases: aliases,
     filterNonChat,
     pruneMissing: value.pruneMissing === true,
     cache,

@@ -36,6 +36,7 @@ export function validateConfig(config: any): ValidationResult {
         validateDiscoveryEndpoint(providerName, discoveryConfig.endpoint, errors)
         validateTimeoutMs(providerName, discoveryConfig.timeoutMs, errors)
         validateCache(providerName, discoveryConfig.cache, errors)
+        validateModelInfoAliases(providerName, discoveryConfig.modelInfoAliases, errors)
       }
     }
   }
@@ -85,6 +86,23 @@ function validateCache(providerName: string, value: unknown, errors: string[]): 
   if (cache.ttlSeconds !== undefined &&
     (typeof cache.ttlSeconds !== 'number' || !Number.isFinite(cache.ttlSeconds) || cache.ttlSeconds < 0)) {
     errors.push(`Provider '${providerName}' modelsDiscovery.cache.ttlSeconds must be a non-negative finite number`)
+  }
+}
+
+function validateModelInfoAliases(providerName: string, value: unknown, errors: string[]): void {
+  if (value === undefined) {
+    return
+  }
+
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    errors.push(`Provider '${providerName}' modelsDiscovery.modelInfoAliases must be an object mapping model ids to models.dev keys`)
+    return
+  }
+
+  for (const [modelId, target] of Object.entries(value as Record<string, unknown>)) {
+    if (modelId.trim().length === 0 || typeof target !== 'string' || target.trim().length === 0) {
+      errors.push(`Provider '${providerName}' modelsDiscovery.modelInfoAliases['${modelId}'] must map a non-empty model id to a non-empty models.dev key`)
+    }
   }
 }
 

@@ -5,7 +5,7 @@ import { mapToDiscoveredV2Model, usesGeneratedEfforts } from "../core/model-mapp
 import { discoverModelDrafts } from "../core/discovery-pipeline.js"
 import { isDiscoveredRawModel } from "../core/model-types.js"
 import { prepareModelEnricher, type ModelEnrichmentResult, type ModelEnricher } from "../core/model-enrichment.js"
-import { createDiscoveryCacheEntry, discoveryCacheKey, readDiscoveryCache, writeDiscoveryCache, type DiscoveryCacheBackend, type DiscoveryCacheEntry } from "../core/discovery-cache.js"
+import { createDiscoveryCacheEntry, discoveryCacheKey, readDiscoveryCache, serializeModelInfoAliases, writeDiscoveryCache, type DiscoveryCacheBackend, type DiscoveryCacheEntry } from "../core/discovery-cache.js"
 import { resolveModelInfoEnricher } from "../core/enricher-resolver.js"
 import { ModelInfoFormat } from "../types/plugin-config.js"
 import { createModelsDevReader } from "../utils/models-dev-fetcher.js"
@@ -99,6 +99,7 @@ export async function discoverInventory(
         endpoint,
         modelInfoFormat: config.modelInfoFormat,
         modelInfoEndpoint: config.modelInfoEndpoint,
+        modelInfoAliases: serializeModelInfoAliases(config.modelInfoAliases),
       }, cacheConfig.ttlSeconds)
     }
 
@@ -205,7 +206,7 @@ export async function discoverInventory(
          },
          smartModelName: config.smartModelName,
           enricher: recordingEnricher,
-         enrichmentContext: { filterNonChat: config.filterNonChat },
+         enrichmentContext: { filterNonChat: config.filterNonChat, modelInfoAliases: config.modelInfoAliases },
        })
         const efforts = !cached && config.modelInfoFormat === ModelInfoFormat.ModelsDev && drafts.some(usesGeneratedEfforts)
           ? await modelsDev.efforts(config.modelInfoEndpoint)
@@ -238,6 +239,7 @@ export async function discoverInventory(
               endpoint,
               modelInfoFormat: config.modelInfoFormat,
               modelInfoEndpoint: config.modelInfoEndpoint,
+              modelInfoAliases: serializeModelInfoAliases(config.modelInfoAliases),
             }, rawModels.filter((model): model is Record<string, unknown> =>
                 !!model && typeof model === "object" && !Array.isArray(model) && typeof (model as Record<string, unknown>).id === "string"
               ), enrichments))
