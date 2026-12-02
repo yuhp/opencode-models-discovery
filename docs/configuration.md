@@ -371,7 +371,7 @@ The plugin currently supports twelve model info formats:
 | `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads OmniRoute inline limits, modalities, and capabilities when present |
 | `"openrouter"` | Fields in OpenRouter's `/v1/models` response | No | Reads OpenRouter inline limits, modalities, pricing, capabilities, and reasoning metadata when present |
 | `"ollama"` | Ollama's `/api/show` per-model endpoint | No | Uses `/api/show` by default; makes one POST per discovered model id; set `modelInfoEndpoint` for another path or a proxy URL |
-| `"localai"` | LocalAI's `/v1/models/capabilities` listing | No | Uses `/v1/models/capabilities` by default; reads `context_size`, declared modalities, and the `chat`/`vision` capability flags; set `modelInfoEndpoint` for another path |
+| `"localai"` | LocalAI's `/v1/models/capabilities` listing | No | Uses `/v1/models/capabilities` by default; reads `context_size`, declared modalities, and `chat`/`vision`/`tools`/`thinking` capability flags; set `modelInfoEndpoint` for another path |
 
 > **Configuration syntax**: All examples below use the primary **OpenCode v2** configuration shape (`providers.<id>.settings.modelsDiscovery`). The discovery options (`enabled`, `modelInfoFormat`, `models`, `smartModelName`, etc.) are identical between versions; for legacy OpenCode v1, place the same options under `provider.<id>.options.modelsDiscovery` (with `plugin: ["opencode-models-discovery"]` and `npm: "@ai-sdk/openai-compatible"`).
 
@@ -688,7 +688,7 @@ Capabilities are mapped as follows: `vision` or `images` adds image input, `audi
 
 ### LocalAI Model Info
 
-Use `modelInfoFormat: "localai"` for LocalAI providers. LocalAI's [OI]-compatible `/v1/models` response only contains ids, but its `/v1/models/capabilities` endpoint lists the real limits and modalities for every loaded model, so the plugin makes a single request for the whole catalog instead of one per model.
+Use `modelInfoFormat: "localai"` for LocalAI providers. LocalAI's OpenAI-compatible `/v1/models` response only contains ids, but its `/v1/models/capabilities` endpoint lists the real limits and modalities for every loaded model, so the plugin makes a single request for the whole catalog instead of one per model.
 
 ```jsonc
 {
@@ -713,6 +713,7 @@ Fields are mapped as follows:
 
 - `context_size` sets the context limit; the output limit is the context window capped at the default output token limit, so small windows such as `4096` produce `output: 4096`.
 - `input_modalities` and `output_modalities` set the declared modalities after normalization; the `vision` capability flag adds image input when no modalities are declared.
+- The `tools` and `thinking` capability flags map to `tool_call` and `reasoning`.
 - When `filterNonChat` is enabled, a model whose `capabilities` list does not contain `chat` is skipped.
 
 The parser also accepts the object form of `capabilities` (`{ "chat": true, "vision": true }`) used by LocalAI's `/api/models/capabilities`, so either endpoint shape can be pointed at with `modelInfoEndpoint`.

@@ -28,6 +28,8 @@ function modalities(value: unknown): string[] | undefined {
 interface ModelFlags {
   readonly chat?: boolean
   readonly vision?: boolean
+  readonly tools?: boolean
+  readonly thinking?: boolean
 }
 
 /**
@@ -40,7 +42,12 @@ function flags(value: unknown): ModelFlags {
     const names = new Set(value
       .filter((item): item is string => typeof item === 'string')
       .map((item) => item.trim().toLowerCase()))
-    return { chat: names.has('chat'), vision: names.has('vision') }
+    return {
+      chat: names.has('chat'),
+      vision: names.has('vision'),
+      ...(names.has('tools') ? { tools: true } : {}),
+      ...(names.has('thinking') ? { thinking: true } : {}),
+    }
   }
 
   const source = record(value)
@@ -48,6 +55,8 @@ function flags(value: unknown): ModelFlags {
   return {
     ...(typeof source.chat === 'boolean' ? { chat: source.chat } : {}),
     ...(typeof source.vision === 'boolean' ? { vision: source.vision } : {}),
+    ...(typeof source.tools === 'boolean' ? { tools: source.tools } : {}),
+    ...(typeof source.thinking === 'boolean' ? { thinking: source.thinking } : {}),
   }
 }
 
@@ -89,6 +98,8 @@ export function createLocalAIEnricher(data: unknown): ModelEnricher {
               },
             }
           : {}),
+        ...(modelFlags.tools !== undefined ? { toolCall: modelFlags.tools } : {}),
+        ...(modelFlags.thinking !== undefined ? { reasoning: modelFlags.thinking } : {}),
       }
     },
   }

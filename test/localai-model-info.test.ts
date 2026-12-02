@@ -71,6 +71,26 @@ describe('native LocalAI enricher', () => {
     expect(result.modalities).toEqual({ input: ['text', 'image'] })
   })
 
+  it('maps tools and thinking capability flags to toolCall and reasoning', () => {
+    const arrayResult = enrich([{
+      id: 'agent-model',
+      capabilities: ['chat', 'tools', 'thinking'],
+      context_size: 32768,
+    }], 'agent-model')
+
+    expect(arrayResult.toolCall).toBe(true)
+    expect(arrayResult.reasoning).toBe(true)
+
+    const objectResult = enrich([{
+      id: 'object-flags',
+      capabilities: { chat: true, tools: false, thinking: true },
+      context_size: 32768,
+    }], 'object-flags')
+
+    expect(objectResult.toolCall).toBe(false)
+    expect(objectResult.reasoning).toBe(true)
+  })
+
   it('ignores models missing from the capabilities listing', () => {
     expect(enrich([{ id: 'other', context_size: 8192 }], 'test-model')).toEqual({})
   })
