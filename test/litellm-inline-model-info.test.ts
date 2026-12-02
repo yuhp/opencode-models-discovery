@@ -96,4 +96,13 @@ describe('LiteLLM inline + model info enricher', () => {
 
     expect(result.limit?.context).toBe(200000)
   })
+
+  it('preserves model-info output limit when inline only provides max_input_tokens', () => {
+    const result = enrich(
+      [{ name: 'model-b', info: { max_input_tokens: 100000, max_output_tokens: 64000 } }],
+      { id: 'model-b', max_input_tokens: 200000 },
+    )
+
+    expect(result.limit).toEqual({ context: 200000, input: 200000, output: 64000 })
+  })
 })

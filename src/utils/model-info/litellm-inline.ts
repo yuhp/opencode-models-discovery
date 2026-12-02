@@ -39,8 +39,9 @@ export function createLiteLLMInlineEnricher(data: unknown): ModelEnricher {
 
       const inlineContext = hasUsableNumber(model.max_input_tokens) ? model.max_input_tokens : undefined
       const inlineOutput = hasUsableNumber(model.max_output_tokens) ? model.max_output_tokens : undefined
+      const outputLimit = inlineOutput ?? result.limit?.output
       const inlineLimits = inlineContext !== undefined
-        ? createModelLimits(inlineContext, inlineOutput, inlineContext)
+        ? createModelLimits(inlineContext, outputLimit, inlineContext)
         : undefined
 
       return inlineLimits ? { ...result, limit: inlineLimits } : result
