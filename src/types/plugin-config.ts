@@ -41,6 +41,7 @@ export enum ModelInfoFormat {
   OpenRouter = 'openrouter',
   Ollama = 'ollama',
   Gproxy = 'gproxy',
+  LocalAI = 'localai',
 }
 
 export const DEFAULT_CACHE_TTL_SECONDS = 86400

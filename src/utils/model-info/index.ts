@@ -9,6 +9,7 @@ import { createAIProxyEnricher } from './aiproxy'
 import { createOpenRouterEnricher } from './openrouter'
 import { createOllamaEnricher } from './ollama'
 import { createGproxyEnricher } from './gproxy'
+import { createLocalAIEnricher } from './localai'
 import { ModelInfoFormat } from '../../types/plugin-config'
 import type { ModelEnricher, ModelEnricherDeferredContext, ModelEnrichmentContext } from '../../core/model-enrichment'
 
@@ -25,6 +26,7 @@ const MODEL_ENRICHERS: Partial<Record<ModelInfoFormat, ModelEnricherFactory>> = 
   [ModelInfoFormat.LiteLLM]: (data) => createLiteLLMEnricher(data),
   [ModelInfoFormat.AIProxy]: (data) => createAIProxyEnricher(data),
   [ModelInfoFormat.OpenRouter]: (data) => createOpenRouterEnricher(data),
+  [ModelInfoFormat.LocalAI]: (data) => createLocalAIEnricher(data),
 }
 
 /**

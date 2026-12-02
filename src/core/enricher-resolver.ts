@@ -7,6 +7,7 @@ export { buildModelInfoURL } from './model-info-url'
 
 export const DEFAULT_LITELLM_ENDPOINT = '/v1/model/info'
 export const DEFAULT_LMSTUDIO_ENDPOINT = '/api/v1/models'
+export const DEFAULT_LOCALAI_ENDPOINT = '/v1/models/capabilities'
 export const DEFAULT_ENRICHER_TIMEOUT_MS = 5000
 
 export interface ModelInfoResolutionOptions {
@@ -84,8 +85,12 @@ export async function resolveModelInfoEnricher(
   })
   if (deferred) return deferred
 
-  if (format === ModelInfoFormat.LiteLLM || format === ModelInfoFormat.LMStudio) {
-    const defaultEndpoint = format === ModelInfoFormat.LiteLLM ? DEFAULT_LITELLM_ENDPOINT : DEFAULT_LMSTUDIO_ENDPOINT
+  if (format === ModelInfoFormat.LiteLLM || format === ModelInfoFormat.LMStudio || format === ModelInfoFormat.LocalAI) {
+    const defaultEndpoint = format === ModelInfoFormat.LiteLLM
+      ? DEFAULT_LITELLM_ENDPOINT
+      : format === ModelInfoFormat.LMStudio
+        ? DEFAULT_LMSTUDIO_ENDPOINT
+        : DEFAULT_LOCALAI_ENDPOINT
     const targetEndpoint = options.endpoint ?? defaultEndpoint
     const infoUrl = buildModelInfoURL(context.baseURL, targetEndpoint)
 
