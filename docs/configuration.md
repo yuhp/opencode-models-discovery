@@ -116,8 +116,8 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.enabled` | `boolean` | Force enable or disable discovery for a single provider |
 | `provider.<name>.options.modelsDiscovery.endpoint` | `string` | Provider-specific models endpoint as an origin-relative path beginning with `/`. Defaults to `/v1/models` |
 | `provider.<name>.options.modelsDiscovery.timeoutMs` | positive finite `number` | Per-request timeout for the provider's models and provider-specific metadata endpoints. Defaults to `3000` |
-| `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"`, `/api/v1/models` for `"lmstudio"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL |
-| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"litellm"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
+| `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL |
+| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
 | `provider.<name>.options.modelsDiscovery.pruneMissing` | `boolean` | OpenCode v2 only. Remove models from the provider's catalog when the provider's models endpoint doesn't list them by `id` or `modelID`, including ones excluded by the filters below. The plugin can't tell config-declared models from built-in ones, so any model it sees is pruned the same way; on OpenCode 2.2.5, models declared in `provider.<name>.models` were applied after the plugin and stayed. A failed refresh reuses the last successful list, and nothing is removed until one succeeds. Defaults to `false` |
 | `provider.<name>.options.modelsDiscovery.models.includeRegex` | `string[]` | Shortcut regex allow-list for discovered model ids only |
@@ -356,20 +356,23 @@ Community provider examples live in [`docs/config_example/`](config_example/).
 
 The generic OpenAI-compatible `/v1/models` endpoint only guarantees a small model list shape. Extra metadata such as context limits, tool calling, reasoning, image input, or structured output is provider-specific, so metadata enrichment is opt-in.
 
-The plugin currently supports ten model info formats:
+The plugin currently supports thirteen model info formats:
 
 | Format | Source | Requires `modelInfoEndpoint` | Notes |
 |--------|--------|------------------------------|-------|
 | `"aiproxy"` | AIProxy's discovered `/models` entries plus models.dev | No | Maps inline AIProxy limits, pricing, and declared effort tiers; models.dev supplies general metadata |
 | `"bifrost"` | Fields in Bifrost's `/v1/models` response | No | Reads Bifrost inline limits, modalities, and base pricing when present |
+| `"gproxy"` | Fields in GPROXY's `/v1/models` response and optional catalog endpoint | No | Reads inline limits, modalities, tool parameters, and reasoning levels; optionally supplements missing fields via a single `modelInfoEndpoint` request |
 | `"litellm"` | Provider-specific model info endpoint | No | Uses `/v1/model/info` by default; set `modelInfoEndpoint` to override it |
+| `"litellm-inline"` | LiteLLM's `/v1/model/info` plus the inline `/v1/models` fields | No | Uses `/v1/model/info` by default; adds modalities and capability flags from the model-info entry while inline `mode` and `max_input_tokens`/`max_output_tokens` take precedence |
 | `"models.dev"` | `https://models.dev/models.json` | No | Uses the public models.dev metadata index; supplements reasoning variants from `api.json`; limits advertised inline by the provider take precedence |
 | `"vllm"` | Fields in the provider's `/v1/models` response | No | Reads vLLM-style `max_model_len` when present |
 | `"lmstudio"` | LM Studio 0.4.0+ `/api/v1/models` inventory | No | Uses `/api/v1/models` by default; set `modelInfoEndpoint` for another path |
 | `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, and function-calling metadata when present |
-| `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads OmniRoute inline limits, modalities, and capabilities when present |
+| `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads inline limits (`context_length`, falling back to the `max_input_tokens` window), modalities, and capabilities when present; skips non-`chat` `mode` entries when `filterNonChat` is enabled |
 | `"openrouter"` | Fields in OpenRouter's `/v1/models` response | No | Reads OpenRouter inline limits, modalities, pricing, capabilities, and reasoning metadata when present |
 | `"ollama"` | Ollama's `/api/show` per-model endpoint | No | Uses `/api/show` by default; makes one POST per discovered model id; set `modelInfoEndpoint` for another path or a proxy URL |
+| `"localai"` | LocalAI's `/v1/models/capabilities` listing | No | Uses `/v1/models/capabilities` by default; reads `context_size`, declared modalities, and `chat`/`vision`/`tools`/`thinking` capability flags; set `modelInfoEndpoint` for another path |
 
 > **Configuration syntax**: All examples below use the primary **OpenCode v2** configuration shape (`providers.<id>.settings.modelsDiscovery`). The discovery options (`enabled`, `modelInfoFormat`, `models`, `smartModelName`, etc.) are identical between versions; for legacy OpenCode v1, place the same options under `provider.<id>.options.modelsDiscovery` (with `plugin: ["opencode-models-discovery"]` and `npm: "@ai-sdk/openai-compatible"`).
 
@@ -471,7 +474,9 @@ Use `modelInfoFormat: "omniroute"` for an [OmniRoute](https://github.com/diegoso
 }
 ```
 
-For each discovered model, the plugin maps `context_length`, `max_input_tokens`, and `max_output_tokens` to `limit.context`, `limit.input`, and `limit.output` when context is present. It maps `input_modalities` and `output_modalities` to lower-case OpenCode modalities, translating `SPEECH` to `audio` and ignoring unsupported values. When no valid input modalities are reported, `capabilities.vision: true` enables `text` and `image` input. The plugin also maps OmniRoute's `attachment`, `reasoning`, `tool_calling`, `structured_output`, and `temperature` capability booleans.
+For each discovered model, the plugin maps `context_length`, `max_input_tokens`, and `max_output_tokens` to `limit.context`, `limit.input`, and `limit.output`. `context_length` is preferred; when it is absent but `max_input_tokens` is a positive number — as reported by generic OpenAI-compatible gateways — that input window becomes the context limit, so inline limits still apply without a gateway-specific field. The plugin maps `input_modalities` and `output_modalities` to lower-case OpenCode modalities, translating `SPEECH` to `audio` and ignoring unsupported values. When no valid input modalities are reported, `capabilities.vision: true` enables `text` and `image` input. The plugin also maps OmniRoute's `attachment`, `reasoning`, `tool_calling`, `structured_output`, and `temperature` capability booleans.
+
+When `filterNonChat` is enabled, a model whose inline `mode` field is a non-empty string other than `chat` — the convention LiteLLM-style gateways use for embeddings, rerankers, image generation, and speech endpoints — is skipped. Models without a `mode` field are kept.
 
 When OmniRoute advertises service-tier metadata through `capabilities.service_tiers`, `service_tiers`, or `additional_speed_tiers`, supported tiers become OpenCode variants with request-body overlays. `priority` and `fast` are normalized to a `fast` variant that sends `service_tier: "fast"`; `flex` becomes a `flex` variant. Reasoning-effort variants remain available alongside service-tier variants. Missing or malformed metadata is left unset.
 
@@ -530,6 +535,37 @@ When Bifrost reports reasoning metadata with `reasoning.supported_efforts`, the 
 
 When `smartModelName: true` is set for the provider, Bifrost's `normalized_name` is used when it is available. Missing or malformed fields are left unset. The normal unpaginated Bifrost `/v1/models` request returns the complete aggregated list; avoid configuring a `page_size` unless you intentionally want a paged subset.
 
+### GPROXY Model Info
+
+Use `modelInfoFormat: "gproxy"` for a GPROXY or Codex-channel provider. By default, it reads GPROXY's inline metadata directly from the `/v1/models` response without any additional network requests.
+
+```jsonc
+{
+  "providers": {
+    "gproxy": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://gproxy.example/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "gproxy"
+        }
+      }
+    }
+  }
+}
+```
+
+For each discovered model, the plugin maps:
+- `limit.context`: resolved from positive `context_window` and `max_context_window` values (taking the smaller value when both are present);
+- `limit.input` and `limit.output`: from `max_input_tokens` and `max_output_tokens`;
+- `metadataName` (when `smartModelName: true`): from `display_name`;
+- `modalities`: maps `input_modalities` and `output_modalities` (`text`, `audio` [normalizing `speech` to `audio`], `image`, `video`, `pdf`);
+- `toolCall`: inspects `supported_parameters` for `'tools'` or `'tool_choice'`;
+- `reasoning` and reasoning variants: reads advertised effort levels from `reasoning_levels` or `supported_reasoning_levels` (supporting string lists or `[{ effort }]` objects). Advertised efforts are preserved verbatim without case folding or whitelist restriction, generating corresponding OpenCode reasoning variants. An explicit `thinking_supported: false` disables reasoning and suppresses variants.
+
+If a `modelInfoEndpoint` is configured (for example, `/v1/models` or a custom catalog path), the plugin makes a single GET request per discovery run to fetch the catalog and fill in fields that are absent inline. It matches entries by `id` (in `data[]`) or `slug` (in `models[]`), with `data[]` taking precedence on ID collisions. Catalog-only extra models never surface, and inline metadata always takes priority over catalog fields. If the catalog request fails or times out, the plugin degrades gracefully to inline metadata without interrupting discovery.
+
 ### LiteLLM Model Info
 
 LiteLLM exposes a richer `/v1/model/info` endpoint in addition to the OpenAI-compatible `/v1/models` endpoint.
@@ -568,6 +604,36 @@ When model info is available, the plugin uses LiteLLM `model_info` fields to pop
 - `supports_function_calling` becomes `tool_call` when it is a boolean
 - A non-empty `supported_openai_params` list determines `temperature` by whether it includes `"temperature"`
 - By default, entries whose `model_info.mode` is not `chat` are skipped
+
+### LiteLLM Inline Model Info
+
+Use `modelInfoFormat: "litellm-inline"` when a LiteLLM proxy enriches its discovery inventory with inline limits but keeps modalities and capability flags in the model-info listing. A LiteLLM proxy's `/v1/models` response usually carries `mode`, `max_input_tokens`, and `max_output_tokens` but no modalities, while `/v1/model/info` reports `supports_vision`, `supports_reasoning`, and `supports_function_calling` — and sometimes a `mode` the inventory entry omits.
+
+This format makes one request to `/v1/model/info` (overridable with `modelInfoEndpoint`) and combines both sources per model:
+
+- inline `max_input_tokens` and `max_output_tokens` win as the context and output limits, because they describe the deployment the client actually calls;
+- `supports_vision` and declared `modalities` come from the model-info entry, so image input is reported even when the inventory has no modality fields;
+- `supports_reasoning` and `supports_function_calling` set `reasoning` and `tool_call`;
+- when `filterNonChat` is enabled, a model is skipped if either the inline `mode` or the model-info `mode` is a non-empty string other than `chat`. The inline value is checked first, so an endpoint the inventory marks `responses` is filtered even when the model-info entry has no mode.
+
+```jsonc
+{
+  "providers": {
+    "my-gateway": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://gateway.example/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "litellm-inline"
+        }
+      }
+    }
+  }
+}
+```
+
+Unlike `"litellm"`, this format tolerates a model-info entry that lacks limits, and unlike `"omniroute"`, it reads modalities from the model-info listing instead of the inventory. Missing or malformed metadata is left unset.
 
 ### vLLM Model Info
 
@@ -652,6 +718,38 @@ Context length is resolved in this order:
 `num_ctx` is preferred because it is the only intentional effective-context signal the model exposes. The `model_info` values are architecture-derived maxima and are used when `num_ctx` is absent or invalid. The plugin does not clamp `num_ctx` to the architecture maximum, and it cannot see server-wide runtime overrides such as `OLLAMA_CONTEXT_LENGTH`. When no value is available, the model keeps the host default context limit.
 
 Capabilities are mapped as follows: `vision` or `images` adds image input, `audio` adds audio input, `thinking` sets `reasoning`, and `tools`, `function_calling`, or `tool_calling` sets `tool_call`. When `filterNonChat` is enabled, a model whose capabilities contain `embedding` but not `completion` is skipped.
+
+### LocalAI Model Info
+
+Use `modelInfoFormat: "localai"` for LocalAI providers. LocalAI's OpenAI-compatible `/v1/models` response only contains ids, but its `/v1/models/capabilities` endpoint lists the real limits and modalities for every loaded model, so the plugin makes a single request for the whole catalog instead of one per model.
+
+```jsonc
+{
+  "providers": {
+    "localai": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "localai"
+        }
+      }
+    }
+  }
+}
+```
+
+The endpoint defaults to `/v1/models/capabilities` on the provider base URL origin, so `http://127.0.0.1:8080/v1` becomes `http://127.0.0.1:8080/v1/models/capabilities`. Set `modelInfoEndpoint` only for a non-standard path or a proxy URL. A failed, timed-out, or malformed response only disables enrichment; discovery continues with the host defaults.
+
+Fields are mapped as follows:
+
+- `context_size` sets the context limit; the output limit is the context window capped at the default output token limit, so small windows such as `4096` produce `output: 4096`.
+- `input_modalities` and `output_modalities` set the declared modalities after normalization; the `vision` capability flag adds image input when no modalities are declared.
+- The `tools` and `thinking` capability flags map to `tool_call` and `reasoning`.
+- When `filterNonChat` is enabled, a model whose `capabilities` list does not contain `chat` is skipped.
+
+The parser also accepts the object form of `capabilities` (`{ "chat": true, "vision": true }`) used by LocalAI's `/api/models/capabilities`, so either endpoint shape can be pointed at with `modelInfoEndpoint`.
 
 ### models.dev Metadata
 

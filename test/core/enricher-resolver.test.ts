@@ -104,6 +104,67 @@ describe('shared enricher resolver', () => {
     }))
   })
 
+  it('resolves LocalAI from the capabilities endpoint by default', async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        object: 'list',
+        data: [{
+          id: 'ornith-1.5-9b-q4',
+          capabilities: ['chat', 'vision'],
+          input_modalities: ['text', 'image'],
+          output_modalities: ['text'],
+          context_size: 262144,
+        }],
+      }),
+    })
+
+    const enricher = await resolveModelInfoEnricher(
+      { baseURL: 'http://127.0.0.1:8080/v1', fetcher },
+      { format: ModelInfoFormat.LocalAI },
+    )
+
+    expect(fetcher).toHaveBeenCalledWith('http://127.0.0.1:8080/v1/models/capabilities', expect.objectContaining({
+      method: 'GET',
+    }))
+    expect(enricher).toBeDefined()
+    expect(enricher?.enrich({ id: 'ornith-1.5-9b-q4' }, { filterNonChat: true })).toEqual({
+      limit: { context: 262144, output: 32000 },
+      modalities: { input: ['text', 'image'], output: ['text'] },
+    })
+  })
+
+  it('resolves litellm-inline against the model info endpoint by default', async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [{
+          model_name: 'deepseek/deepseek-v4.1-flash',
+          model_info: {
+            id: 'uuid',
+            supports_vision: true,
+            max_input_tokens: 1000000,
+            max_output_tokens: 128000,
+          },
+        }],
+      }),
+    })
+
+    const enricher = await resolveModelInfoEnricher(
+      { baseURL: 'https://gateway.example/v1', apiKey: 'example', fetcher },
+      { format: ModelInfoFormat.LiteLLMInline },
+    )
+
+    expect(fetcher).toHaveBeenCalledWith('https://gateway.example/v1/model/info', expect.objectContaining({
+      method: 'GET',
+    }))
+    expect(enricher).toBeDefined()
+    expect(enricher?.enrich({ id: 'deepseek/deepseek-v4.1-flash' }, { filterNonChat: true })).toEqual({
+      limit: { context: 1000000, input: 1000000, output: 128000 },
+      modalities: { input: ['text', 'image'], output: ['text'] },
+    })
+  })
+
   it('returns undefined and warns on unsupported format', async () => {
     const warn = vi.fn()
     const enricher = await resolveModelInfoEnricher(

@@ -105,6 +105,13 @@ describe('JSON config struct parsing', () => {
     expect(isSupportedModelInfoFormat(config.modelInfoFormat)).toBe(true)
   })
 
+  it('allows LocalAI enrichment without an explicit modelInfoEndpoint', () => {
+    const config = parse('{"modelInfoFormat":"localai"}')
+    expect(config.modelInfoFormat).toBe('localai')
+    expect(config.modelInfoEndpoint).toBeUndefined()
+    expect(isSupportedModelInfoFormat(config.modelInfoFormat)).toBe(true)
+  })
+
   it('accepts a complete modelInfoEndpoint URL for models.dev mirrors', () => {
     const config = parse('{"modelInfoFormat":"models.dev","modelInfoEndpoint":"https://mirror.example/models.json"}')
     expect(config.modelInfoEndpoint).toBe('https://mirror.example/models.json')

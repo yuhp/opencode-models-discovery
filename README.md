@@ -105,7 +105,7 @@ Enrichment is opt-in. Without `modelInfoFormat`, the plugin does not contact ext
 
 Supported formats include:
 
-`aiproxy`, `bifrost`, `litellm`, `lmstudio`, `llama-swap`, `models.dev`, `ollama`, `omniroute`, `openrouter`, and `vllm`.
+`aiproxy`, `bifrost`, `gproxy`, `litellm`, `litellm-inline`, `lmstudio`, `llama-swap`, `localai`, `models.dev`, `ollama`, `omniroute`, `openrouter`, and `vllm`.
 
 Example using `models.dev`:
 
@@ -164,6 +164,10 @@ For local plugin development, run `npm run compile` and reference the generated 
 ## Contributing
 
 Contributions are welcome. Please feel free to submit a pull request. Community provider examples should be added under [`docs/config_example/`](docs/config_example/) on the `community/config-examples` branch.
+
+## Acknowledgments
+
+Originally forked from [opencode-lmstudio](https://github.com/agustif/opencode-lmstudio).
 
 ## License
 

@@ -43,6 +43,57 @@ describe("V2 provider discovery with metadata enrichment", () => {
     expect((model as any).reasoning).toBe(true)
   })
 
+  it("enriches Gproxy Codex-channel models inline without a second catalog request", async () => {
+    const options = new Map([
+      ["local", parseProviderDiscoveryOptions({
+        enabled: true,
+        smartModelName: true,
+        modelInfoFormat: ModelInfoFormat.Gproxy,
+      })!],
+    ])
+
+    const fetcher = vi.fn(async (url: string) => {
+      // The Codex channel already returns OpenAI-style inline metadata, so the
+      // only request is the provider model list; no second /v1/models call.
+      return {
+        ok: true,
+        json: async () => ({
+          object: "list",
+          data: [{
+            id: "gpt-6-astra",
+            display_name: "Astra",
+            context_window: 272_000,
+            max_context_window: 272_000,
+            max_output_tokens: 4_000,
+            input_modalities: ["text", "image"],
+            supported_reasoning_levels: [{ effort: "xhigh", description: "More reasoning" }],
+          }],
+        }),
+      } as Response
+    })
+
+    const inventory = await discoverInventory([{
+      id: "local",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: "http://127.0.0.1:1234/v1" },
+    }], options, fetcher as unknown as typeof fetch)
+
+    // Exactly one request total: the provider model list only.
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher).toHaveBeenCalledWith("http://127.0.0.1:1234/v1/models", expect.anything())
+
+    const model = inventory.get("local")?.get("gpt-6-astra")
+    expect(model).toBeDefined()
+    expect(model?.limit.context).toBe(272_000)
+    expect(model?.limit.output).toBe(4_000)
+    expect(model?.name).toBe("Astra")
+    expect(model?.capabilities.input).toContain("image")
+    expect(model?.reasoning).toBe(true)
+    expect(model?.variants).toEqual([
+      { id: "xhigh", settings: { reasoningEffort: "xhigh" } },
+    ])
+  })
+
   it("enriches Ollama models from /api/show after the model list is known", async () => {
     const options = new Map([
       ["local", parseProviderDiscoveryOptions({
