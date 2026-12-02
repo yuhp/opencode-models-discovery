@@ -116,8 +116,8 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.enabled` | `boolean` | Force enable or disable discovery for a single provider |
 | `provider.<name>.options.modelsDiscovery.endpoint` | `string` | Provider-specific models endpoint as an origin-relative path beginning with `/`. Defaults to `/v1/models` |
 | `provider.<name>.options.modelsDiscovery.timeoutMs` | positive finite `number` | Per-request timeout for the provider's models and provider-specific metadata endpoints. Defaults to `3000` |
-| `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"`, `/api/v1/models` for `"lmstudio"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL |
-| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"gproxy"`, `"litellm"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
+| `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL |
+| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
 | `provider.<name>.options.modelsDiscovery.pruneMissing` | `boolean` | OpenCode v2 only. Remove models from the provider's catalog when the provider's models endpoint doesn't list them by `id` or `modelID`, including ones excluded by the filters below. The plugin can't tell config-declared models from built-in ones, so any model it sees is pruned the same way; on OpenCode 2.2.5, models declared in `provider.<name>.models` were applied after the plugin and stayed. A failed refresh reuses the last successful list, and nothing is removed until one succeeds. Defaults to `false` |
 | `provider.<name>.options.modelsDiscovery.models.includeRegex` | `string[]` | Shortcut regex allow-list for discovered model ids only |
@@ -356,7 +356,7 @@ Community provider examples live in [`docs/config_example/`](config_example/).
 
 The generic OpenAI-compatible `/v1/models` endpoint only guarantees a small model list shape. Extra metadata such as context limits, tool calling, reasoning, image input, or structured output is provider-specific, so metadata enrichment is opt-in.
 
-The plugin currently supports twelve model info formats:
+The plugin currently supports thirteen model info formats:
 
 | Format | Source | Requires `modelInfoEndpoint` | Notes |
 |--------|--------|------------------------------|-------|
@@ -364,6 +364,7 @@ The plugin currently supports twelve model info formats:
 | `"bifrost"` | Fields in Bifrost's `/v1/models` response | No | Reads Bifrost inline limits, modalities, and base pricing when present |
 | `"gproxy"` | Fields in GPROXY's `/v1/models` response and optional catalog endpoint | No | Reads inline limits, modalities, tool parameters, and reasoning levels; optionally supplements missing fields via a single `modelInfoEndpoint` request |
 | `"litellm"` | Provider-specific model info endpoint | No | Uses `/v1/model/info` by default; set `modelInfoEndpoint` to override it |
+| `"litellm-inline"` | LiteLLM's `/v1/model/info` plus the inline `/v1/models` fields | No | Uses `/v1/model/info` by default; adds modalities and capability flags from the model-info entry while inline `mode` and `max_input_tokens`/`max_output_tokens` take precedence |
 | `"models.dev"` | `https://models.dev/models.json` | No | Uses the public models.dev metadata index; supplements reasoning variants from `api.json`; limits advertised inline by the provider take precedence |
 | `"vllm"` | Fields in the provider's `/v1/models` response | No | Reads vLLM-style `max_model_len` when present |
 | `"lmstudio"` | LM Studio 0.4.0+ `/api/v1/models` inventory | No | Uses `/api/v1/models` by default; set `modelInfoEndpoint` for another path |
@@ -603,6 +604,36 @@ When model info is available, the plugin uses LiteLLM `model_info` fields to pop
 - `supports_function_calling` becomes `tool_call` when it is a boolean
 - A non-empty `supported_openai_params` list determines `temperature` by whether it includes `"temperature"`
 - By default, entries whose `model_info.mode` is not `chat` are skipped
+
+### LiteLLM Inline Model Info
+
+Use `modelInfoFormat: "litellm-inline"` when a LiteLLM proxy enriches its discovery inventory with inline limits but keeps modalities and capability flags in the model-info listing. A LiteLLM proxy's `/v1/models` response usually carries `mode`, `max_input_tokens`, and `max_output_tokens` but no modalities, while `/v1/model/info` reports `supports_vision`, `supports_reasoning`, and `supports_function_calling` — and sometimes a `mode` the inventory entry omits.
+
+This format makes one request to `/v1/model/info` (overridable with `modelInfoEndpoint`) and combines both sources per model:
+
+- inline `max_input_tokens` and `max_output_tokens` win as the context and output limits, because they describe the deployment the client actually calls;
+- `supports_vision` and declared `modalities` come from the model-info entry, so image input is reported even when the inventory has no modality fields;
+- `supports_reasoning` and `supports_function_calling` set `reasoning` and `tool_call`;
+- when `filterNonChat` is enabled, a model is skipped if either the inline `mode` or the model-info `mode` is a non-empty string other than `chat`. The inline value is checked first, so an endpoint the inventory marks `responses` is filtered even when the model-info entry has no mode.
+
+```jsonc
+{
+  "providers": {
+    "my-gateway": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://gateway.example/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "litellm-inline"
+        }
+      }
+    }
+  }
+}
+```
+
+Unlike `"litellm"`, this format tolerates a model-info entry that lacks limits, and unlike `"omniroute"`, it reads modalities from the model-info listing instead of the inventory. Missing or malformed metadata is left unset.
 
 ### vLLM Model Info
 

@@ -85,8 +85,13 @@ export async function resolveModelInfoEnricher(
   })
   if (deferred) return deferred
 
-  if (format === ModelInfoFormat.LiteLLM || format === ModelInfoFormat.LMStudio || format === ModelInfoFormat.LocalAI) {
-    const defaultEndpoint = format === ModelInfoFormat.LiteLLM
+  if (
+    format === ModelInfoFormat.LiteLLM ||
+    format === ModelInfoFormat.LiteLLMInline ||
+    format === ModelInfoFormat.LMStudio ||
+    format === ModelInfoFormat.LocalAI
+  ) {
+    const defaultEndpoint = format === ModelInfoFormat.LiteLLM || format === ModelInfoFormat.LiteLLMInline
       ? DEFAULT_LITELLM_ENDPOINT
       : format === ModelInfoFormat.LMStudio
         ? DEFAULT_LMSTUDIO_ENDPOINT
