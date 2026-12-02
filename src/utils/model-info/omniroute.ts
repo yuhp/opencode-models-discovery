@@ -99,17 +99,32 @@ function getServiceTierVariants(
 
 export function createOmniRouteEnricher(_data: unknown): ModelEnricher {
   return {
-    enrich(model) {
-      const context = model.context_length
+    enrich(model, context) {
+      // OpenAI-compatible gateways advertise the input window as max_input_tokens
+      // instead of OmniRoute's context_length; it is the best available context limit.
+      const contextLimit = hasUsableNumber(model.context_length)
+        ? model.context_length
+        : hasUsableNumber(model.max_input_tokens)
+          ? model.max_input_tokens
+          : undefined
       const inputLimit = model.max_input_tokens
       const output = model.max_output_tokens
       const result: Record<string, unknown> = {}
-      if (hasUsableNumber(context)) {
+      if (hasUsableNumber(contextLimit)) {
         result.limit = {
-          context,
+          context: contextLimit,
           ...(hasUsableNumber(inputLimit) ? { input: inputLimit } : {}),
           ...(hasUsableNumber(output) ? { output } : {}),
         }
+      }
+
+      if (
+        context.filterNonChat &&
+        typeof model.mode === 'string' &&
+        model.mode.length > 0 &&
+        model.mode !== 'chat'
+      ) {
+        return { skip: true }
       }
 
       const capabilities = getCapabilities(model)
