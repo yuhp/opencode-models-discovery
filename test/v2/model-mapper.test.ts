@@ -95,7 +95,7 @@ describe("V2 model-mapper", () => {
     expect(enricher?.enrich({ id: "embed-model" }, { filterNonChat: true })).toEqual({ skip: true })
   })
 
-  it("converts variants and configures compatibility.reasoningField for thinking models", () => {
+  it("converts declared reasoning variants without selecting a replay field", () => {
     const options = parseProviderDiscoveryOptions({ enabled: true, smartModelName: true, modelInfoFormat: ModelInfoFormat.LiteLLM })!
     const litellmData = { data: [{ model_name: "deepseek-reasoner", model_info: {
       supports_reasoning: true,
@@ -108,11 +108,16 @@ describe("V2 model-mapper", () => {
     const mapped = mapToDiscoveredV2Model(discover({ id: "deepseek-reasoner" }, true, enricher), options)
 
     expect(mapped.reasoning).toBe(true)
-    expect(mapped.compatibility).toEqual({ reasoningField: "reasoning_content" })
+    expect(mapped).not.toHaveProperty("compatibility.reasoningField")
     expect(mapped.variants).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "low", settings: { reasoningEffort: "low" } }),
       expect.objectContaining({ id: "high", settings: { reasoningEffort: "high" } }),
     ]))
+  })
+
+  it.each([{ requireFinishReason: true }, { reasoningField: "reasoning_text", requireFinishReason: true }])("preserves explicit compatibility without adding a replay field: %j", (compatibility) => {
+    const draft = discover({ id: "model" }, true, { enrich: () => ({ reasoning: true, compatibility }) })
+    expect(mapToDiscoveredV2Model(draft, { smartModelName: true }).compatibility).toEqual(compatibility)
   })
 
   it("does not guess reasoning purely from model id naming", () => {
@@ -129,7 +134,7 @@ describe("V2 model-mapper", () => {
     const mapped = mapToDiscoveredV2Model(discover({ id: "deepseek-r1-distill", supports_reasoning: true }), options)
 
     expect(mapped.reasoning).toBe(true)
-    expect(mapped.compatibility?.reasoningField).toBe("reasoning_content")
+    expect(mapped).not.toHaveProperty("compatibility.reasoningField")
     expect(mapped.variants).toEqual([
       { id: "low", settings: { reasoningEffort: "low" } },
       { id: "medium", settings: { reasoningEffort: "medium" } },
