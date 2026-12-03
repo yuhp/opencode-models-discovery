@@ -108,7 +108,7 @@ describe("V2 model-mapper", () => {
     const mapped = mapToDiscoveredV2Model(discover({ id: "deepseek-reasoner" }, true, enricher), options)
 
     expect(mapped.reasoning).toBe(true)
-    expect(mapped).not.toHaveProperty("compatibility.reasoningField")
+    expect(mapped.compatibility).toBeUndefined()
     expect(mapped.variants).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "low", settings: { reasoningEffort: "low" } }),
       expect.objectContaining({ id: "high", settings: { reasoningEffort: "high" } }),
@@ -129,16 +129,34 @@ describe("V2 model-mapper", () => {
     expect(mapped.variants).toBeUndefined()
   })
 
-  it("injects reasoning capability and default variants when explicitly flagged by raw model", () => {
+  it("injects reasoning capability and default variants without hardcoding compatibility.reasoningField", () => {
     const options = parseProviderDiscoveryOptions({ enabled: true })!
     const mapped = mapToDiscoveredV2Model(discover({ id: "deepseek-r1-distill", supports_reasoning: true }), options)
 
     expect(mapped.reasoning).toBe(true)
-    expect(mapped).not.toHaveProperty("compatibility.reasoningField")
+    expect(mapped.compatibility).toBeUndefined()
     expect(mapped.variants).toEqual([
       { id: "low", settings: { reasoningEffort: "low" } },
       { id: "medium", settings: { reasoningEffort: "medium" } },
       { id: "high", settings: { reasoningEffort: "high" } },
     ])
+  })
+
+  it("omits an explicitly empty compatibility object", () => {
+    const draft = { ...discover({ id: "model", supports_reasoning: true }), compatibility: {} }
+    expect(mapToDiscoveredV2Model(draft, { smartModelName: false })).not.toHaveProperty("compatibility")
+  })
+
+  it("preserves explicit draft compatibility without overwriting reasoningField", () => {
+    const options = parseProviderDiscoveryOptions({ enabled: true })!
+    const draft = {
+      ...discover({ id: "custom-reasoner", supports_reasoning: true }),
+      compatibility: { reasoningField: "reasoning" },
+    }
+    const mapped = mapToDiscoveredV2Model(draft, options)
+
+    expect(mapped.reasoning).toBe(true)
+    expect(mapped.compatibility).toEqual({ reasoningField: "reasoning" })
+    expect(mapped.compatibility).not.toBe(draft.compatibility)
   })
 })
