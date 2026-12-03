@@ -104,4 +104,36 @@ describe('models.dev model enricher', () => {
 
     expect(result.limit).toEqual({ context: 64_000, output: 64_000 })
   })
+
+  it('enriches a plan-specific alias through modelInfoAliases in the enrichment context', () => {
+    const enricher = createModelsDevEnricher(catalog('moonshotai/kimi-k3.1-pro', {
+      context: 1_048_576,
+      output: 1_048_576,
+    }, { name: 'Kimi K3.1 Pro', reasoning: true }))
+    const context = { filterNonChat: true, modelInfoAliases: { 'k3.1-pro': 'moonshotai/kimi-k3.1-pro' } }
+
+    const aliased = enricher.enrich({ id: 'k3.1-pro' }, context)
+    expect(aliased.metadataName).toBe('Kimi K3.1 Pro')
+    expect(aliased.reasoning).toBe(true)
+    expect(aliased.limit).toEqual({ context: 1_048_576, output: 1_048_576 })
+
+    const unaliased = enricher.enrich({ id: 'k3.1-pro' }, { filterNonChat: true })
+    expect(unaliased.limit).toBeUndefined()
+    expect(unaliased.metadataName).toBeUndefined()
+  })
+
+  it('keeps provider-advertised limits ahead of an aliased catalog entry', () => {
+    const enricher = createModelsDevEnricher(catalog('moonshotai/kimi-k3.1-pro', {
+      context: 1_048_576,
+      output: 1_048_576,
+    }))
+
+    const result = enricher.enrich({
+      id: 'k3.1-pro',
+      context_length: 262_144,
+    }, { filterNonChat: true, modelInfoAliases: { 'k3.1-pro': 'moonshotai/kimi-k3.1-pro' } })
+
+    // Advertised context wins over the aliased catalog entry; catalog output is clamped to it.
+    expect(result.limit).toEqual({ context: 262_144, output: 262_144 })
+  })
 })

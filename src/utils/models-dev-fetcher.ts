@@ -173,11 +173,39 @@ function calculatePrefixScore(modelA: string, modelB: string): number {
   return Math.max(0, 100 - ((longer.length - shorter.length) * 10))
 }
 
+/**
+ * Resolves the models.dev catalog key a discovered model id should be looked up
+ * under, following the user's `modelInfoAliases` map when one applies.
+ *
+ * Aliases are matched exactly against the discovered id, then against the id
+ * with any `:tag` suffix removed (Ollama-style tags). Returns `undefined` when
+ * no alias applies, in which case the caller should look up the original id.
+ */
+export function resolveModelInfoAlias(
+  modelId: string,
+  aliases?: Readonly<Record<string, string>>,
+): string | undefined {
+  if (!aliases) return undefined
+  const direct = Object.prototype.hasOwnProperty.call(aliases, modelId) ? aliases[modelId] : undefined
+  if (typeof direct === 'string' && direct.length > 0) return direct
+  const stripped = modelId.replace(/:[a-zA-Z0-9_-]+$/g, '')
+  if (stripped !== modelId && Object.prototype.hasOwnProperty.call(aliases, stripped)) {
+    const tagged = aliases[stripped]
+    if (typeof tagged === 'string' && tagged.length > 0) return tagged
+  }
+  return undefined
+}
+
 export function lookupModelsDevData(
   modelId: string,
-  cache: Map<string, ModelsDevModel>
+  cache: Map<string, ModelsDevModel>,
+  aliases?: Readonly<Record<string, string>>,
 ): ModelsDevModel | undefined {
-  let cleanId = modelId.replace(/:[a-zA-Z0-9_-]+$/g, '')
+  // An explicit alias replaces the lookup. When the aliased key is absent from
+  // the catalog the model stays unenriched rather than falling back to matching
+  // the original id, which could silently pick a different model.
+  const lookupId = resolveModelInfoAlias(modelId, aliases) ?? modelId
+  let cleanId = lookupId.replace(/:[a-zA-Z0-9_-]+$/g, '')
   const parts = cleanId.split('/')
   if (parts.length > 2) {
     cleanId = parts.slice(-2).join('/')

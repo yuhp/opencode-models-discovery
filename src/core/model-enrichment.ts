@@ -2,6 +2,13 @@ import type { DiscoveredModelDraft, DiscoveredRawModel, ModelLimitDraft } from '
 
 export interface ModelEnrichmentContext {
   readonly filterNonChat: boolean
+  /**
+   * Maps a provider's discovered model id to the models.dev catalog key that
+   * describes it. Lets endpoints that expose renamed or plan-specific aliases
+   * (for example `k3.1-pro`) reuse catalog metadata published under another id
+   * (`moonshotai/kimi-k3.1-pro`). Only the models.dev lookup consults aliases.
+   */
+  readonly modelInfoAliases?: Readonly<Record<string, string>>
 }
 
 export interface ModelEnricherLogger {
