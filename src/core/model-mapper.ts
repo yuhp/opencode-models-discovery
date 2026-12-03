@@ -146,7 +146,10 @@ export function mapToDiscoveredV2Model(
     name,
     capabilities,
     limit,
-    ...(resultDraft.compatibility ? { compatibility: resultDraft.compatibility } : {}),
+  }
+
+  if (resultDraft.compatibility && Object.keys(resultDraft.compatibility).length > 0) {
+    mapped.compatibility = { ...resultDraft.compatibility }
   }
 
   if (hasReasoning(resultDraft)) {
