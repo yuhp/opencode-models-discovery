@@ -148,12 +148,12 @@ export function mapToDiscoveredV2Model(
     limit,
   }
 
+  if (resultDraft.compatibility && Object.keys(resultDraft.compatibility).length > 0) {
+    mapped.compatibility = { ...resultDraft.compatibility }
+  }
+
   if (hasReasoning(resultDraft)) {
     mapped.reasoning = true
-    mapped.compatibility = {
-      ...mapped.compatibility,
-      reasoningField: 'reasoning_content',
-    }
   }
 
   if (Array.isArray(resultDraft.variants)) {
