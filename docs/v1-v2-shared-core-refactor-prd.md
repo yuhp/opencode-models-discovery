@@ -343,7 +343,7 @@ The heuristic has been removed. Reasoning capability is now strictly determined 
 - Explicit enricher resolution on the neutral draft (`draft.reasoning`);
 - Explicit raw model flags (`raw.supports_reasoning === true` or `raw.capabilities.reasoning === true`).
 
-When reasoning capability is explicitly present, the V2 mapper safely applies `compatibility.reasoningField = 'reasoning_content'` and default reasoning effort variants (`low`, `medium`, `high`) without guessing.
+When reasoning capability is explicitly present, the V2 mapper sets `reasoning` and supplies default effort variants (`low`, `medium`, `high`) if none are declared. It does not infer a protocol-specific `compatibility.reasoningField` from that capability.
 
 ## Phase 5: Cache and Projection Parity (completed)
 

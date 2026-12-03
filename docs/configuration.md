@@ -14,7 +14,7 @@ OpenCode v2 uses `plugins` and `providers`. The plugin can be declared directly 
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.3.1"
+    "opencode-models-discovery@2.4.0"
   ],
   "providers": {
     "my-provider": {
@@ -376,42 +376,6 @@ The plugin currently supports thirteen model info formats:
 | `"localai"` | LocalAI's `/v1/models/capabilities` listing | No | Uses `/v1/models/capabilities` by default; reads `context_size`, declared modalities, and `chat`/`vision`/`tools`/`thinking` capability flags; set `modelInfoEndpoint` for another path |
 
 > **Configuration syntax**: All examples below use the primary **OpenCode v2** configuration shape (`providers.<id>.settings.modelsDiscovery`). The discovery options (`enabled`, `modelInfoFormat`, `models`, `smartModelName`, etc.) are identical between versions; for legacy OpenCode v1, place the same options under `provider.<id>.options.modelsDiscovery` (with `plugin: ["opencode-models-discovery"]` and `npm: "@ai-sdk/openai-compatible"`).
-
-### models.dev Metadata
-
-Use `modelInfoFormat: "models.dev"` to enrich discovered models from the public models.dev index. Each discovered id is looked up by its catalog key, then by its model-id segment, then by a strong prefix match; an id that matches more than one catalog entry is left unenriched rather than guessed.
-
-Some endpoints expose models under ids the catalog does not use. Kimi Code, for example, serves `k3.1-pro` while models.dev publishes the same model as `moonshotai/kimi-k3.1-pro`, and its `kimi-for-coding` alias points at K2.8 Preview. `modelInfoAliases` maps each discovered id to the catalog key that describes it:
-
-```json
-{
-  "providers": {
-    "kimi-code": {
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "https://api.kimi.com/coding/v1",
-        "apiKey": "{env:KIMI_CODE_API_KEY}",
-        "modelsDiscovery": {
-          "enabled": true,
-          "endpoint": "/coding/v1/models",
-          "modelInfoFormat": "models.dev",
-          "modelInfoAliases": {
-            "k3.1-pro": "moonshotai/kimi-k3.1-pro",
-            "kimi-for-coding": "moonshotai/kimi-k2.8-preview"
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-Rules:
-
-- Aliases apply to `"models.dev"` and to `"aiproxy"` (which composes models.dev metadata); provider-specific formats ignore them.
-- Keys match the discovered id exactly, then the id with any `:tag` suffix removed (Ollama-style tags).
-- An alias replaces the lookup. If the aliased key is not in the catalog, the model stays unenriched; the plugin does not fall back to matching the original id, which could silently select a different model. Limits advertised inline by the provider still take precedence.
-- Changing the alias map invalidates cached enrichments for that provider on the next refresh.
 
 ### AIProxy Metadata
 
@@ -843,6 +807,40 @@ If models.dev cannot be fetched, or if no safe match is found, discovery still s
 
 Because this option makes a public network request to models.dev during discovery, it is disabled unless explicitly configured.
 
+#### Model ID Aliases (`modelInfoAliases`)
+
+Some endpoints expose models under ids the catalog does not use. Kimi Code, for example, serves `k3.1-pro` while models.dev publishes the same model as `moonshotai/kimi-k3.1-pro`, and its `kimi-for-coding` alias points at K2.8 Preview. `modelInfoAliases` maps each discovered id to the catalog key that describes it:
+
+```json
+{
+  "providers": {
+    "kimi-code": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://api.kimi.com/coding/v1",
+        "apiKey": "{env:KIMI_CODE_API_KEY}",
+        "modelsDiscovery": {
+          "enabled": true,
+          "endpoint": "/coding/v1/models",
+          "modelInfoFormat": "models.dev",
+          "modelInfoAliases": {
+            "k3.1-pro": "moonshotai/kimi-k3.1-pro",
+            "kimi-for-coding": "moonshotai/kimi-k2.8-preview"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Alias rules:
+
+- Aliases apply to `"models.dev"` and to `"aiproxy"` (which composes models.dev metadata); provider-specific formats ignore them.
+- Keys match the discovered id exactly, then the id with any `:tag` suffix removed (Ollama-style tags).
+- An alias replaces the lookup. If the aliased key is not in the catalog, the model stays unenriched; the plugin does not fall back to matching the original id, which could silently select a different model. Limits advertised inline by the provider still take precedence.
+- Changing the alias map invalidates cached enrichments for that provider on the next refresh.
+
 For providers with custom metadata paths or non-standard behavior:
 
 ```jsonc
@@ -871,7 +869,7 @@ For providers with custom metadata paths or non-standard behavior:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.3.1"
+    "opencode-models-discovery@2.4.0"
   ],
   "providers": {
     "lmstudio": {
@@ -920,7 +918,7 @@ In this example:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.3.1"
+    "opencode-models-discovery@2.4.0"
   ],
   "providers": {
     "ollama": {

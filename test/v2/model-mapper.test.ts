@@ -95,7 +95,7 @@ describe("V2 model-mapper", () => {
     expect(enricher?.enrich({ id: "embed-model" }, { filterNonChat: true })).toEqual({ skip: true })
   })
 
-  it("converts variants and configures compatibility.reasoningField for thinking models", () => {
+  it("converts declared reasoning variants without selecting a replay field", () => {
     const options = parseProviderDiscoveryOptions({ enabled: true, smartModelName: true, modelInfoFormat: ModelInfoFormat.LiteLLM })!
     const litellmData = { data: [{ model_name: "deepseek-reasoner", model_info: {
       supports_reasoning: true,
@@ -108,11 +108,16 @@ describe("V2 model-mapper", () => {
     const mapped = mapToDiscoveredV2Model(discover({ id: "deepseek-reasoner" }, true, enricher), options)
 
     expect(mapped.reasoning).toBe(true)
-    expect(mapped.compatibility).toEqual({ reasoningField: "reasoning_content" })
+    expect(mapped.compatibility).toBeUndefined()
     expect(mapped.variants).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "low", settings: { reasoningEffort: "low" } }),
       expect.objectContaining({ id: "high", settings: { reasoningEffort: "high" } }),
     ]))
+  })
+
+  it.each([{ requireFinishReason: true }, { reasoningField: "reasoning_text", requireFinishReason: true }])("preserves explicit compatibility without adding a replay field: %j", (compatibility) => {
+    const draft = discover({ id: "model" }, true, { enrich: () => ({ reasoning: true, compatibility }) })
+    expect(mapToDiscoveredV2Model(draft, { smartModelName: true }).compatibility).toEqual(compatibility)
   })
 
   it("does not guess reasoning purely from model id naming", () => {
@@ -124,16 +129,34 @@ describe("V2 model-mapper", () => {
     expect(mapped.variants).toBeUndefined()
   })
 
-  it("injects reasoning capability and default variants when explicitly flagged by raw model", () => {
+  it("injects reasoning capability and default variants without hardcoding compatibility.reasoningField", () => {
     const options = parseProviderDiscoveryOptions({ enabled: true })!
     const mapped = mapToDiscoveredV2Model(discover({ id: "deepseek-r1-distill", supports_reasoning: true }), options)
 
     expect(mapped.reasoning).toBe(true)
-    expect(mapped.compatibility?.reasoningField).toBe("reasoning_content")
+    expect(mapped.compatibility).toBeUndefined()
     expect(mapped.variants).toEqual([
       { id: "low", settings: { reasoningEffort: "low" } },
       { id: "medium", settings: { reasoningEffort: "medium" } },
       { id: "high", settings: { reasoningEffort: "high" } },
     ])
+  })
+
+  it("omits an explicitly empty compatibility object", () => {
+    const draft = { ...discover({ id: "model", supports_reasoning: true }), compatibility: {} }
+    expect(mapToDiscoveredV2Model(draft, { smartModelName: false })).not.toHaveProperty("compatibility")
+  })
+
+  it("preserves explicit draft compatibility without overwriting reasoningField", () => {
+    const options = parseProviderDiscoveryOptions({ enabled: true })!
+    const draft = {
+      ...discover({ id: "custom-reasoner", supports_reasoning: true }),
+      compatibility: { reasoningField: "reasoning" },
+    }
+    const mapped = mapToDiscoveredV2Model(draft, options)
+
+    expect(mapped.reasoning).toBe(true)
+    expect(mapped.compatibility).toEqual({ reasoningField: "reasoning" })
+    expect(mapped.compatibility).not.toBe(draft.compatibility)
   })
 })
