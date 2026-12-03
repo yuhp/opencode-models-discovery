@@ -58,6 +58,12 @@ export interface ProviderDiscoveryConfig {
   timeoutMs?: number
   modelInfoEndpoint?: string
   modelInfoFormat?: ModelInfoFormat
+  /**
+   * Provider model id → models.dev catalog key. For endpoints whose model ids
+   * are renamed or plan-specific aliases of models the catalog publishes under
+   * another id. Only consulted by models.dev-backed formats.
+   */
+  modelInfoAliases?: Record<string, string>
   filterNonChat?: boolean
   models?: {
     includeRegex?: string[]

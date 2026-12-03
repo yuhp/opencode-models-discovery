@@ -536,4 +536,89 @@ describe("V2 provider discovery with metadata enrichment", () => {
       modelsDevTestUtils.resetCache()
     }
   })
+
+  it("enriches plan-specific provider ids through modelInfoAliases and invalidates the cache when aliases change", async () => {
+    modelsDevTestUtils.resetCache()
+    const catalogCalls: string[] = []
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      catalogCalls.push(url)
+      if (url === "https://models.dev/models.json") {
+        return Response.json({
+          "moonshotai/kimi-k3.1-pro": {
+            id: "moonshotai/kimi-k3.1-pro",
+            name: "Kimi K3.1 Pro",
+            limit: { context: 1_048_576, output: 1_048_576 },
+          },
+          "moonshotai/kimi-k2.8-preview": {
+            id: "moonshotai/kimi-k2.8-preview",
+            name: "Kimi K2.8 Preview",
+            limit: { context: 1_048_576, output: 32_768 },
+          },
+        })
+      }
+      return new Response(null, { status: 404 })
+    }))
+
+    const cache = new Map<string, unknown>()
+    const storage = {
+      get: vi.fn(async (key: string) => cache.get(key)),
+      set: vi.fn(async (key: string, value: unknown) => { cache.set(key, value) }),
+    }
+    const providerFetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ id: "k3.1-pro" }, { id: "kimi-for-coding" }, { id: "unknown-model" }] }),
+    })
+    const provider = {
+      id: "kimi-code",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: "https://api.kimi.com/coding/v1" },
+    }
+    const build = (modelInfoAliases: Record<string, string>) => new Map([
+      ["kimi-code", parseProviderDiscoveryOptions({
+        enabled: true,
+        smartModelName: true,
+        cache: { enabled: true },
+        modelInfoFormat: ModelInfoFormat.ModelsDev,
+        modelInfoAliases,
+      })!],
+    ])
+
+    try {
+      const first = await discoverInventory([provider], build({
+        "k3.1-pro": "moonshotai/kimi-k3.1-pro",
+        "kimi-for-coding": "moonshotai/kimi-k2.8-preview",
+      }), providerFetcher as unknown as typeof fetch, storage)
+      const firstModels = first.get("kimi-code")!
+
+      expect(firstModels.get("k3.1-pro")?.limit).toEqual({ context: 1_048_576, output: 1_048_576 })
+      expect(firstModels.get("k3.1-pro")?.name).toBe("Kimi K3.1 Pro")
+      expect(firstModels.get("kimi-for-coding")?.limit).toEqual({ context: 1_048_576, output: 32_768 })
+      // Unaliased ids keep the host default rather than borrowing a catalog entry.
+      expect(firstModels.get("unknown-model")?.limit.context).not.toBe(1_048_576)
+      expect(storage.set).toHaveBeenCalledTimes(1)
+
+      // Same aliases, different key order: still a cache hit.
+      modelsDevTestUtils.resetCache()
+      catalogCalls.length = 0
+      const reordered = await discoverInventory([provider], build({
+        "kimi-for-coding": "moonshotai/kimi-k2.8-preview",
+        "k3.1-pro": "moonshotai/kimi-k3.1-pro",
+      }), providerFetcher as unknown as typeof fetch, storage)
+      expect(reordered.get("kimi-code")).toEqual(firstModels)
+      expect(catalogCalls).toEqual([])
+      expect(providerFetcher).toHaveBeenCalledTimes(1)
+
+      // Changing an alias invalidates the cached enrichments for the provider.
+      const changed = await discoverInventory([provider], build({
+        "k3.1-pro": "moonshotai/kimi-k2.8-preview",
+        "kimi-for-coding": "moonshotai/kimi-k2.8-preview",
+      }), providerFetcher as unknown as typeof fetch, storage)
+      expect(catalogCalls).toEqual(["https://models.dev/models.json"])
+      expect(providerFetcher).toHaveBeenCalledTimes(2)
+      expect(changed.get("kimi-code")?.get("k3.1-pro")?.limit).toEqual({ context: 1_048_576, output: 32_768 })
+    } finally {
+      vi.unstubAllGlobals()
+      modelsDevTestUtils.resetCache()
+    }
+  })
 })
