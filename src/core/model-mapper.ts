@@ -146,14 +146,11 @@ export function mapToDiscoveredV2Model(
     name,
     capabilities,
     limit,
+    ...(resultDraft.compatibility ? { compatibility: resultDraft.compatibility } : {}),
   }
 
   if (hasReasoning(resultDraft)) {
     mapped.reasoning = true
-    mapped.compatibility = {
-      ...mapped.compatibility,
-      reasoningField: 'reasoning_content',
-    }
   }
 
   if (Array.isArray(resultDraft.variants)) {
