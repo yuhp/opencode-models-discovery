@@ -76,4 +76,23 @@ describe('native AIProxy model enricher', () => {
 
     expect(result.limit).toEqual({ context: 272_000, input: 272_000, output: 64_000 })
   })
+
+  it('resolves plan-specific ids through modelInfoAliases in the enrichment context', () => {
+    const enricher = createAIProxyEnricher(new Map([['moonshotai/kimi-k3.1-pro', {
+      id: 'moonshotai/kimi-k3.1-pro',
+      name: 'Kimi K3.1 Pro',
+      reasoning: true,
+      limit: { context: 1_048_576, output: 1_048_576 },
+    }]]))
+    const context = { filterNonChat: true, modelInfoAliases: { 'k3.1-pro': 'moonshotai/kimi-k3.1-pro' } }
+
+    const aliased = enricher.enrich({ id: 'k3.1-pro', limits: { max_output_tokens: 65_536 } }, context)
+    expect(aliased.metadataName).toBe('Kimi K3.1 Pro')
+    expect(aliased.reasoning).toBe(true)
+    // Inline AIProxy output overlays the aliased catalog entry.
+    expect(aliased.limit).toEqual({ context: 1_048_576, output: 65_536 })
+
+    const unaliased = enricher.enrich({ id: 'k3.1-pro' }, { filterNonChat: true })
+    expect(unaliased.metadataName).toBeUndefined()
+  })
 })

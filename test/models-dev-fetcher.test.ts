@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { fetchModelsDevData, lookupModelsDevData, modelsDevTestUtils } from '../src/utils/models-dev-fetcher.ts'
+import { fetchModelsDevData, lookupModelsDevData, modelsDevTestUtils, resolveModelInfoAlias } from '../src/utils/models-dev-fetcher.ts'
 
 describe('models.dev fetcher', () => {
   beforeEach(() => {
@@ -160,5 +160,67 @@ describe('models.dev fetcher', () => {
     expect(mirrorModels.has('test/mirror-model')).toBe(true)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     fetchMock.mockRestore()
+  })
+})
+
+describe('models.dev model info aliases', () => {
+  beforeEach(() => {
+    modelsDevTestUtils.resetCache()
+  })
+
+  const cache = modelsDevTestUtils.parseModelsDevData({
+    'moonshotai/kimi-k3.1-pro': {
+      name: 'Kimi K3.1 Pro',
+      reasoning: true,
+      limit: { context: 1_048_576, output: 1_048_576 },
+    },
+    'moonshotai/kimi-k2.8-preview': {
+      name: 'Kimi K2.8 Preview',
+      limit: { context: 1_048_576, output: 32_768 },
+    },
+    'zhipuai/glm-5.4': {
+      name: 'GLM-5.4',
+      limit: { context: 1_000_000, output: 131_072 },
+    },
+  })
+
+  it('leaves lookups unchanged when no alias applies', () => {
+    expect(lookupModelsDevData('glm-5.4', cache, { 'k3.1-pro': 'moonshotai/kimi-k3.1-pro' })?.id).toBe('zhipuai/glm-5.4')
+    expect(lookupModelsDevData('k3.1-pro', cache, {})).toBeUndefined()
+    expect(lookupModelsDevData('k3.1-pro', cache)).toBeUndefined()
+  })
+
+  it('looks up a plan-specific alias under its catalog key', () => {
+    const aliases = {
+      'k3.1-pro': 'moonshotai/kimi-k3.1-pro',
+      'kimi-for-coding': 'moonshotai/kimi-k2.8-preview',
+    }
+
+    expect(lookupModelsDevData('k3.1-pro', cache, aliases)).toEqual(expect.objectContaining({
+      id: 'moonshotai/kimi-k3.1-pro',
+      limit: { context: 1_048_576, input: undefined, output: 1_048_576 },
+    }))
+    expect(lookupModelsDevData('kimi-for-coding', cache, aliases)?.limit.output).toBe(32_768)
+  })
+
+  it('resolves an alias given as a bare model id through the normal matching rules', () => {
+    expect(lookupModelsDevData('k3.1-pro', cache, { 'k3.1-pro': 'kimi-k3.1-pro' })?.id).toBe('moonshotai/kimi-k3.1-pro')
+  })
+
+  it('does not fall back to the original id when the aliased key is not in the catalog', () => {
+    const aliases = { 'glm-5.4': 'zhipuai/glm-9.9' }
+
+    expect(lookupModelsDevData('glm-5.4', cache, aliases)).toBeUndefined()
+  })
+
+  it('matches aliases exactly, then against the id with a :tag suffix removed', () => {
+    const aliases = { 'kimi-k3.1-pro': 'moonshotai/kimi-k3.1-pro' }
+
+    expect(resolveModelInfoAlias('kimi-k3.1-pro', aliases)).toBe('moonshotai/kimi-k3.1-pro')
+    expect(resolveModelInfoAlias('kimi-k3.1-pro:latest', aliases)).toBe('moonshotai/kimi-k3.1-pro')
+    expect(resolveModelInfoAlias('Kimi-K3.1-Pro', aliases)).toBeUndefined()
+    expect(resolveModelInfoAlias('constructor', aliases)).toBeUndefined()
+    expect(resolveModelInfoAlias('kimi-k3.1-pro', { 'kimi-k3.1-pro': '' })).toBeUndefined()
+    expect(resolveModelInfoAlias('kimi-k3.1-pro', undefined)).toBeUndefined()
   })
 })

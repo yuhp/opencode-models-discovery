@@ -1,5 +1,5 @@
 import { lookupModelsDevData, type ModelsDevModel } from '../models-dev-fetcher'
-import type { ModelEnricher } from '../../core/model-enrichment'
+import type { ModelEnricher, ModelEnrichmentContext } from '../../core/model-enrichment'
 import { createModelLimits, type DiscoveredRawModel } from '../../core/model-types'
 
 function hasUsableNumber(value: unknown): value is number {
@@ -31,8 +31,8 @@ function advertisedProviderLimits(model: DiscoveredRawModel): { context?: number
 export function createModelsDevEnricher(data: unknown): ModelEnricher {
   const cache = data instanceof Map ? data as Map<string, ModelsDevModel> : new Map<string, ModelsDevModel>()
   return {
-    enrich(model) {
-      const info = lookupModelsDevData(model.id, cache)
+    enrich(model, context: ModelEnrichmentContext) {
+      const info = lookupModelsDevData(model.id, cache, context.modelInfoAliases)
       const advertised = advertisedProviderLimits(model)
       const infoContext = hasUsableNumber(info?.limit?.context) ? info?.limit?.context : info?.limit?.input
       const contextLimit = advertised?.context ?? infoContext

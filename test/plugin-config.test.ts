@@ -83,6 +83,66 @@ describe('JSON config struct parsing', () => {
     expect(validation.isValid).toBe(true)
   })
 
+  it('accepts a modelInfoAliases map of non-empty strings', () => {
+    const validation = validateConfig({
+      provider: {
+        local: {
+          npm: '@ai-sdk/openai-compatible',
+          options: {
+            baseURL: 'http://127.0.0.1:8000/v1',
+            modelsDiscovery: {
+              modelInfoFormat: 'models.dev',
+              modelInfoAliases: { 'k3.1-pro': 'moonshotai/kimi-k3.1-pro' },
+            },
+          },
+        },
+      },
+    })
+
+    expect(validation.isValid).toBe(true)
+    expect(validation.errors).toEqual([])
+  })
+
+  it.each([
+    ['an array', ['moonshotai/kimi-k3.1-pro']],
+    ['a string', 'moonshotai/kimi-k3.1-pro'],
+  ])('rejects modelInfoAliases that is %s', (_label, modelInfoAliases) => {
+    const validation = validateConfig({
+      provider: {
+        local: {
+          npm: '@ai-sdk/openai-compatible',
+          options: {
+            baseURL: 'http://127.0.0.1:8000/v1',
+            modelsDiscovery: { modelInfoAliases },
+          },
+        },
+      },
+    })
+
+    expect(validation.errors).toContain("Provider 'local' modelsDiscovery.modelInfoAliases must be an object mapping model ids to models.dev keys")
+  })
+
+  it.each([
+    ['a blank key', { '  ': 'moonshotai/kimi-k3.1-pro' }, "Provider 'local' modelsDiscovery.modelInfoAliases['  '] must map a non-empty model id to a non-empty models.dev key"],
+    ['a blank value', { 'k3.1-pro': '   ' }, "Provider 'local' modelsDiscovery.modelInfoAliases['k3.1-pro'] must map a non-empty model id to a non-empty models.dev key"],
+    ['a non-string value', { 'k3.1-pro': 42 }, "Provider 'local' modelsDiscovery.modelInfoAliases['k3.1-pro'] must map a non-empty model id to a non-empty models.dev key"],
+  ])('rejects modelInfoAliases with %s', (_label, entry, error) => {
+    const validation = validateConfig({
+      provider: {
+        local: {
+          npm: '@ai-sdk/openai-compatible',
+          options: {
+            baseURL: 'http://127.0.0.1:8000/v1',
+            modelsDiscovery: { modelInfoAliases: entry },
+          },
+        },
+      },
+    })
+
+    expect(validation.isValid).toBe(false)
+    expect(validation.errors).toContain(error)
+  })
+
   it('handles a full provider discovery config from JSON', () => {
     const json = `{
       "enabled": true,
