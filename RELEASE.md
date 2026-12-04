@@ -7,7 +7,7 @@ This project uses a two-step automated release system. The Release workflow prep
 1. Merge ready feature PRs into `dev`.
 2. Run the GitHub Actions `Release` workflow.
 3. Keep `source_branch` as `dev` unless intentionally releasing from another branch.
-4. Choose `patch`, `minor`, or `major`.
+4. Enter the target version without a `v` prefix. To promote `2.4.0-rc.4` to stable, enter `2.4.0`; `minor` would select `2.5.0` instead.
 5. Review and merge the generated `release/vX.Y.Z -> main` PR.
 6. The `Publish` workflow runs automatically after the release PR changes `package.json` on `main`.
 7. After publishing, sync `main` back into `dev` so the version bump is carried forward.
@@ -44,7 +44,7 @@ Release branches are short-lived per-version branches. There is no long-lived `r
 The Release workflow (`.github/workflows/release.yml`) is manually triggered. It checks out `dev` by default and runs:
 
 ```bash
-bun scripts/release.ts prepare <patch|minor|major>
+bun scripts/release.ts prepare <version-or-bump-type>
 ```
 
 It will:
@@ -92,7 +92,7 @@ bun scripts/release.ts prepare patch
 2. Ensure the Publish workflow has `id-token: write` permission.
 3. Run the workflow:
    - Go to: Actions -> Release -> Run workflow
-   - Select version type (patch/minor/major)
+   - Enter the exact version for an RC or its stable promotion; for a normal bump from stable, `patch`, `minor`, and `major` are also supported
    - Keep source branch as `dev`
    - Click "Run workflow"
 

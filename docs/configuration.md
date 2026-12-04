@@ -612,10 +612,10 @@ Use `modelInfoFormat: "litellm-inline"` when a LiteLLM proxy enriches its discov
 
 This format makes one request to `/v1/model/info` (overridable with `modelInfoEndpoint`) and combines both sources per model:
 
-- inline `max_input_tokens` and `max_output_tokens` win as the context and output limits, because they describe the deployment the client actually calls;
+- a positive inline `max_input_tokens` sets the context and input limits. In that case, inline `max_output_tokens` takes precedence when present; otherwise the output limit from model info is retained. Without a valid inline input limit, the model-info limits are used;
 - `supports_vision` and declared `modalities` come from the model-info entry, so image input is reported even when the inventory has no modality fields;
 - `supports_reasoning` and `supports_function_calling` set `reasoning` and `tool_call`;
-- when `filterNonChat` is enabled, a model is skipped if either the inline `mode` or the model-info `mode` is a non-empty string other than `chat`. The inline value is checked first, so an endpoint the inventory marks `responses` is filtered even when the model-info entry has no mode.
+- when `filterNonChat` is enabled, the first non-empty `mode` wins: inline first, then model info. A non-chat value skips the model; if both are absent, it is kept.
 
 ```jsonc
 {
@@ -758,7 +758,7 @@ Use `modelInfoFormat: "models.dev"` to enrich discovered models from the public 
 
 This project is not affiliated with, endorsed by, or sponsored by [models.dev](https://models.dev/).
 
-This does not require `modelInfoEndpoint`, because the source is fixed to `https://models.dev/models.json`:
+The catalog defaults to `https://models.dev/models.json`. To use a mirror instead, set `modelInfoEndpoint` to its complete URL.
 
 ```jsonc
 {
@@ -839,7 +839,7 @@ Alias rules:
 - Aliases apply to `"models.dev"` and to `"aiproxy"` (which composes models.dev metadata); provider-specific formats ignore them.
 - Keys match the discovered id exactly, then the id with any `:tag` suffix removed (Ollama-style tags).
 - An alias replaces the lookup. If the aliased key is not in the catalog, the model stays unenriched; the plugin does not fall back to matching the original id, which could silently select a different model. Limits advertised inline by the provider still take precedence.
-- Changing the alias map invalidates cached enrichments for that provider on the next refresh.
+- On OpenCode v2, changing the alias map invalidates cached enrichments for that provider on the next refresh.
 
 For providers with custom metadata paths or non-standard behavior:
 
