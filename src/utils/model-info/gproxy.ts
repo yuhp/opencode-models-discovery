@@ -77,60 +77,63 @@ function stringField(model: Record<string, unknown>, name: string): string | und
   return typeof raw === 'string' && raw.trim().length > 0 ? raw : undefined
 }
 
-/**
- * Indexes one catalog response into a single lookup map. Native `models[]`
- * entries are keyed by `slug` first; the standard `data[]` rows are keyed by
- * `id` second, so a duplicated id resolves to the standard row in full. Within
- * each list the last entry wins. Only entries whose key is a known discovered
- * id are kept, so catalog-only models never surface.
- */
-function indexCatalog(payload: unknown, known: ReadonlySet<string>): Map<string, Record<string, unknown>> {
-  const catalog = new Map<string, Record<string, unknown>>()
-  const recordValue = record(payload)
-  if (!recordValue) return catalog
+function indexRows(rows: unknown, key: 'id' | 'slug', known: ReadonlySet<string>) {
+  const index = new Map<string, Record<string, unknown>>()
+  for (const entry of Array.isArray(rows) ? rows : []) {
+    const model = record(entry)
+    if (!model) continue
+    const id = stringField(model, key)
+    if (id && known.has(id)) index.set(id, model)
+  }
+  return index
+}
 
-  for (const entry of Array.isArray(recordValue.models) ? recordValue.models : []) {
-    const model = record(entry)
-    if (!model) continue
-    const slug = stringField(model, 'slug')
-    if (slug && known.has(slug)) catalog.set(slug, model)
+function indexCatalog(payload: unknown, known: ReadonlySet<string>) {
+  const body = record(payload)
+  return {
+    standard: indexRows(body?.data, 'id', known),
+    native: indexRows(body?.models, 'slug', known),
   }
-  for (const entry of Array.isArray(recordValue.data) ? recordValue.data : []) {
-    const model = record(entry)
-    if (!model) continue
-    const id = stringField(model, 'id')
-    if (id && known.has(id)) catalog.set(id, model)
-  }
-  return catalog
+}
+
+function readVariants(model?: Record<string, unknown>) {
+  return reasoningVariants(model?.reasoning_levels) ?? reasoningVariants(model?.supported_reasoning_levels)
+}
+
+function thinkingFlag(model?: Record<string, unknown>): boolean | undefined {
+  const value = model?.thinking_supported
+  return typeof value === 'boolean' ? value : undefined
 }
 
 /**
- * Resolves reasoning support and its advertised effort variants, consulting the
- * inline model first and the catalog entry second.
- *
- * Precedence: an inline `thinking_supported` boolean wins outright. Otherwise a
- * nonempty inline level list, or an affirmative inline `supports_reasoning` /
- * `capabilities.reasoning`, outranks the catalog `thinking_supported`. Finally,
- * nonempty selected levels can imply reasoning unless an explicit applicable
- * `false` wins.
+ * Prefers advertised levels from discovery over levels from the catalog.
+ * An explicit empty list is authoritative, and a standard discovery row can
+ * explicitly disable reasoning even when another row advertises levels.
  */
 function resolveReasoning(
   model: DiscoveredRawModel,
-  catalogModel: Record<string, unknown> | undefined,
+  discoveryNative?: Record<string, unknown>,
+  catalogStandard?: Record<string, unknown>,
+  catalogNative?: Record<string, unknown>,
 ): { reasoning?: boolean; variants?: Record<string, { reasoningEffort: string }> } {
-  const inlineVariants = reasoningVariants(model.reasoning_levels)
-    ?? reasoningVariants(model.supported_reasoning_levels)
-  const variants = inlineVariants
-    ?? reasoningVariants(catalogModel?.reasoning_levels)
-    ?? reasoningVariants(catalogModel?.supported_reasoning_levels)
+  const inlineVariants = readVariants(model)
+  const nativeVariants = inlineVariants === undefined ? readVariants(discoveryNative) : undefined
+  const standardVariants = readVariants(catalogStandard)
+  const catalogVariants = standardVariants ?? readVariants(catalogNative)
+  const variants = inlineVariants ?? nativeVariants ?? catalogVariants
 
   const inlineReasoning = Object.keys(inlineVariants ?? {}).length > 0
     || model.supports_reasoning === true
     || record(model.capabilities)?.reasoning === true
 
-  const thinkingSupported = typeof model.thinking_supported === 'boolean'
-    ? model.thinking_supported
-    : inlineReasoning ? true : catalogModel?.thinking_supported
+  const catalogThinking = thinkingFlag(catalogStandard)
+    ?? ((!catalogStandard || (standardVariants === undefined && catalogVariants !== undefined))
+      ? thinkingFlag(catalogNative) : undefined)
+  const thinkingSupported = thinkingFlag(model)
+    ?? (inlineReasoning ? true : undefined)
+    ?? (inlineVariants === undefined ? thinkingFlag(discoveryNative) : undefined)
+    ?? (Object.keys(nativeVariants ?? {}).length > 0 ? true : undefined)
+    ?? catalogThinking
 
   // Explicit false disables reasoning and suppresses any variants.
   if (thinkingSupported === false) return { reasoning: false }
@@ -144,14 +147,16 @@ function resolveReasoning(
 }
 
 /**
- * Maps inline discovered metadata, falling back to a catalog entry fetched from
- * a configured endpoint. Inline fields always take priority; the catalog is
- * consulted only when an inline field is absent.
+ * Maps inline metadata with optional catalog fallbacks. Only reasoning efforts
+ * can fall back to the native row when a standard row is available.
  */
 function mapModelMetadata(
   model: DiscoveredRawModel,
-  catalogModel: Record<string, unknown> | undefined,
+  discoveryNative?: Record<string, unknown>,
+  catalogStandard?: Record<string, unknown>,
+  catalogNative?: Record<string, unknown>,
 ): ModelEnrichmentResult {
+  const catalogModel = catalogStandard ?? catalogNative
   const name    = displayName(model.display_name) ?? displayName(catalogModel?.display_name)
   const context = contextLimit(model) ?? contextLimit(catalogModel)
   const output  = safeInteger(model.max_output_tokens) ?? safeInteger(catalogModel?.max_output_tokens)
@@ -169,7 +174,7 @@ function mapModelMetadata(
 
   const toolCall = supportsTools(model.supported_parameters) ?? supportsTools(catalogModel?.supported_parameters)
 
-  const { reasoning, variants } = resolveReasoning(model, catalogModel)
+  const { reasoning, variants } = resolveReasoning(model, discoveryNative, catalogStandard, catalogNative)
 
   return {
     ...(name             ? { metadataName: name }            : {}),
@@ -184,7 +189,7 @@ function mapModelMetadata(
 
 /**
  * Enriches Codex-channel models from the OpenAI-style model list the channel
- * already returns (e.g. `{ object: 'list', data: [{ id, ...metadata }] }`).
+ * already returns (`data[]` and, optionally, `models[]`).
  *
  * No network request is made unless a `modelInfoEndpoint` is configured. When
  * configured, prepare() performs a single GET for the catalog after the provider
@@ -198,22 +203,13 @@ export function createGproxyEnricher(options: ModelEnricherDeferredContext): Mod
   const timeoutMs = options.timeoutMs ?? DEFAULT_GPROXY_TIMEOUT_MS
   const { baseURL, apiKey, endpoint, logger } = options
 
-  // No endpoint: the discovered model list already carries the metadata we need,
-  // so enrich() stays synchronous with no Headers or network work.
-  if (!endpoint) {
-    return {
-      enrich(model) {
-        return mapModelMetadata(model, undefined)
-      },
-    }
-  }
-
-  let catalog = new Map<string, Record<string, unknown>>()
+  let discoveryNative: ReturnType<typeof indexRows> | undefined
+  let catalog: ReturnType<typeof indexCatalog> | undefined
 
   async function loadCatalog(
     endpoint: string,
     known: ReadonlySet<string>,
-  ): Promise<Map<string, Record<string, unknown>>> {
+  ): Promise<ReturnType<typeof indexCatalog> | undefined> {
     let url: string | undefined
     try {
       url = buildModelInfoURL(baseURL, endpoint)
@@ -229,7 +225,7 @@ export function createGproxyEnricher(options: ModelEnricherDeferredContext): Mod
           endpoint: url,
           status: response.status,
         })
-        return new Map<string, Record<string, unknown>>()
+        return undefined
       }
       return indexCatalog(await response.json(), known)
     } catch (error) {
@@ -237,18 +233,23 @@ export function createGproxyEnricher(options: ModelEnricherDeferredContext): Mod
         endpoint: url,
         error: error instanceof Error ? error.message : String(error),
       })
-      return new Map<string, Record<string, unknown>>()
+      return undefined
     }
   }
 
   return {
-    async prepare(modelIds) {
+    async prepare(modelIds, discoveryPayload) {
       const known = new Set(modelIds.filter((id) => id.length > 0))
-      if (known.size === 0) return
-      catalog = await loadCatalog(endpoint, known)
+      discoveryNative = indexRows(record(discoveryPayload)?.models, 'slug', known)
+      catalog = endpoint && known.size > 0 ? await loadCatalog(endpoint, known) : undefined
     },
     enrich(model) {
-      return mapModelMetadata(model, catalog.get(model.id))
+      return mapModelMetadata(
+        model,
+        discoveryNative?.get(model.id),
+        catalog?.standard.get(model.id),
+        catalog?.native.get(model.id),
+      )
     },
   }
 }

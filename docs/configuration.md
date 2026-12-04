@@ -565,7 +565,9 @@ For each discovered model, the plugin maps:
 - `toolCall`: inspects `supported_parameters` for `'tools'` or `'tool_choice'`;
 - `reasoning` and reasoning variants: reads advertised effort levels from `reasoning_levels` or `supported_reasoning_levels` (supporting string lists or `[{ effort }]` objects). Advertised efforts are preserved verbatim without case folding or whitelist restriction, generating corresponding OpenCode reasoning variants. An explicit `thinking_supported: false` disables reasoning and suppresses variants.
 
-If a `modelInfoEndpoint` is configured (for example, `/v1/models` or a custom catalog path), the plugin makes a single GET request per discovery run to fetch the catalog and fill in fields that are absent inline. It matches entries by `id` (in `data[]`) or `slug` (in `models[]`), with `data[]` taking precedence on ID collisions. Catalog-only extra models never surface, and inline metadata always takes priority over catalog fields. If the catalog request fails or times out, the plugin degrades gracefully to inline metadata without interrupting discovery.
+On OpenCode V2, discovery also reads effort levels from `models[]` in the same response, matching its `slug` exactly against the discovered `data[].id`. The standard row's levels take precedence; the matching native row fills in missing or unusable levels before consulting a separate catalog. An explicit empty list blocks fallback. Only entries in `data[]` are discoverable, and this lookup does not make an extra request.
+
+If a `modelInfoEndpoint` is configured (for example, `/v1/models` or a custom catalog path), the plugin makes a single GET request per discovery run to fetch the catalog and fill in fields that are absent inline. It matches entries by `id` (in `data[]`) or `slug` (in `models[]`). On collisions the standard `data[]` entry supplies the catalog metadata, with `models[]` serving as a fallback for missing or unusable effort levels. An explicit empty level list blocks that fallback. Catalog-only extra models never surface. If the catalog request fails or times out, discovery continues using the main response.
 
 ### LiteLLM Model Info
 

@@ -180,13 +180,12 @@ export async function discoverInventory(
         }
         rawModels = payload.data
         enricher = resolvedEnricher
-      }
-
-      if (!cached) {
-        await prepareModelEnricher(
-          enricher,
-          rawModels.filter(isDiscoveredRawModel).map((model) => model.id),
-        )
+        const modelIds = rawModels.filter(isDiscoveredRawModel).map((model) => model.id)
+        if (config.modelInfoFormat === ModelInfoFormat.Gproxy) {
+          await prepareModelEnricher(enricher, modelIds, payload)
+        } else {
+          await prepareModelEnricher(enricher, modelIds)
+        }
       }
 
         const enrichments: Record<string, ModelEnrichmentResult> = {}

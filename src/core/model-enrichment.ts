@@ -53,12 +53,14 @@ export interface ModelEnricher {
   /**
    * Optional deferred hydration step. Called at most once per discovery run,
    * after the provider model list is known and before any enrich() call.
+   * An adapter may also supply the original model-list payload when the
+   * selected format stores metadata outside the individual model rows.
    *
    * Implementations may perform network requests to fetch per-model metadata.
    * Individual failures must degrade to "no enrichment" for that model and
    * must not reject; enrichment is always best-effort.
    */
-  prepare?(modelIds: readonly string[]): Promise<void>
+  prepare?(modelIds: readonly string[], discoveryPayload?: unknown): Promise<void>
 
   enrich(model: DiscoveredRawModel, context: ModelEnrichmentContext): ModelEnrichmentResult
 }
@@ -74,10 +76,15 @@ export interface ModelEnricher {
 export async function prepareModelEnricher(
   enricher: ModelEnricher | undefined,
   modelIds: readonly string[],
+  discoveryPayload?: unknown,
 ): Promise<void> {
   if (!enricher?.prepare) return
   try {
-    await enricher.prepare(modelIds)
+    if (discoveryPayload === undefined) {
+      await enricher.prepare(modelIds)
+    } else {
+      await enricher.prepare(modelIds, discoveryPayload)
+    }
   } catch {
     // Deferred enrichment is best-effort; discovery must continue.
   }
