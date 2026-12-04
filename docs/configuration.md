@@ -369,7 +369,7 @@ The plugin currently supports thirteen model info formats:
 | `"models.dev"` | `https://models.dev/models.json` | No | Uses the public models.dev metadata index; supplements reasoning variants from `api.json`; limits advertised inline by the provider take precedence |
 | `"vllm"` | Fields in the provider's `/v1/models` response | No | Reads vLLM-style `max_model_len` when present |
 | `"lmstudio"` | LM Studio 0.4.0+ `/api/v1/models` inventory | No | Uses `/api/v1/models` by default; set `modelInfoEndpoint` for another path |
-| `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, and function-calling metadata when present |
+| `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, function-calling, and reasoning-effort metadata when present |
 | `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads inline limits (`context_length`, falling back to the `max_input_tokens` window), modalities, and capabilities when present; skips non-`chat` `mode` entries when `filterNonChat` is enabled |
 | `"openrouter"` | Fields in OpenRouter's `/v1/models` response | No | Reads OpenRouter inline limits, modalities, pricing, capabilities, and reasoning metadata when present |
 | `"ollama"` | Ollama's `/api/show` per-model endpoint | No | Uses `/api/show` by default; makes one POST per discovered model id; set `modelInfoEndpoint` for another path or a proxy URL |
@@ -453,6 +453,14 @@ Use `modelInfoFormat: "llama-swap"` for a [llama-swap](https://github.com/mostly
 ```
 
 For each discovered model, the plugin resolves `limit.context` from the positive values in `context_length` and `meta.n_ctx`. When both are present, it uses the smaller value as the effective context window: `context_length` may describe the model's declared or configured maximum, while `meta.n_ctx` may describe the context allocated by the loaded llama.cpp instance. This avoids advertising a context window larger than either value. When only one is present, that value is used; when neither is valid, the context limit remains unset. Because llama-swap does not always report a distinct output limit, the plugin resolves a safe default output limit bounded by the context window and capped at OpenCode's default 32,000 output tokens. Optional `meta.llamaswap.max_input_tokens` and `meta.llamaswap.max_output_tokens` values override the corresponding limits when present. It maps `architecture.input_modalities` and `architecture.output_modalities` to lower-case OpenCode modalities, and maps `capabilities.function_calling` or a `tools` entry in `supported_parameters` to `tool_call`. When `smartModelName: true` is set, a non-empty llama-swap `name` becomes the display name. Missing or malformed metadata is left unset.
+
+The plugin also reads reasoning-effort metadata from `meta.llamaswap.reasoning`. llama-swap passes a model's `metadata` block through to this location unchanged, so a `metadata.reasoning` entry in the llama-swap config becomes the source of truth for reasoning discovery. The block supports three fields:
+
+- `supported: false` marks the model as not supporting reasoning. The plugin suppresses generated variants for that model.
+- `efforts` is a list of reasoning-effort levels, for example `["low", "medium", "high", "xhigh"]`. The plugin builds one model variant per level and sends the selected level as `reasoningEffort` on each request.
+- `default` records the level the model uses when no variant is selected. The plugin does not send this field; the server applies its own default.
+
+Effort levels are preserved as written. The plugin does not filter them against a fixed set, because the `efforts` list is a config-defined whitelist for the model. Only non-string entries are dropped. A missing, malformed, or empty `efforts` list produces no variants. See the [llama-swap configuration example](./config_example/llama-swap.md) for a complete setup.
 
 ### OmniRoute Model Info
 
