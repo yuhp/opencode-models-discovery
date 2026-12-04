@@ -211,7 +211,7 @@ Providers that expose only a minimal OpenAI-compatible `/v1/models` response can
 }
 ```
 
-This setting is explicit because models.dev is an external metadata source. Without `modelInfoFormat: "models.dev"`, the plugin does not contact models.dev.
+Only `"models.dev"` and `"aiproxy"` use the models.dev catalog. Both are opt-in and can use a custom catalog URL instead of the public endpoint.
 
 This project is not affiliated with, endorsed by, or sponsored by [models.dev](https://models.dev/).
 
