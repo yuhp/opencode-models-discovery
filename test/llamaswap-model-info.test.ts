@@ -55,6 +55,46 @@ describe('native llama-swap enricher', () => {
     expect(result.toolCall).toBe(true)
   })
 
+  it('builds reasoning-effort variants from meta.llamaswap.reasoning', () => {
+    const result = createLlamaSwapEnricher(null).enrich({
+      id: 'qwen4-35b-a3b-long',
+      meta: {
+        llamaswap: {
+          reasoning: { supported: true, efforts: ['low', 'high', 'xhigh'], default: 'high' },
+        },
+      },
+    }, { filterNonChat: true })
+
+    expect(result.reasoning).toBe(true)
+    expect(result.variants).toEqual({
+      low: { reasoningEffort: 'low' },
+      high: { reasoningEffort: 'high' },
+      xhigh: { reasoningEffort: 'xhigh' },
+    })
+  })
+
+  it('marks reasoning unsupported and suppresses variants when supported is false', () => {
+    const result = createLlamaSwapEnricher(null).enrich({
+      id: 'plain-model',
+      meta: { llamaswap: { reasoning: { supported: false, efforts: [] } } },
+    }, { filterNonChat: true })
+
+    expect(result.reasoning).toBe(false)
+    expect(result.variants).toBeUndefined()
+  })
+
+  it('leaves reasoning unset for missing, malformed, or empty effort lists', () => {
+    const missing = createLlamaSwapEnricher(null).enrich({ id: 'a', meta: { llamaswap: {} } }, { filterNonChat: true })
+    const malformed = createLlamaSwapEnricher(null).enrich({ id: 'b', meta: { llamaswap: { reasoning: 'yes' } } }, { filterNonChat: true })
+    const empty = createLlamaSwapEnricher(null).enrich({ id: 'c', meta: { llamaswap: { reasoning: { supported: true, efforts: [] } } } }, { filterNonChat: true })
+    const nonStrings = createLlamaSwapEnricher(null).enrich({ id: 'd', meta: { llamaswap: { reasoning: { supported: true, efforts: [42, null, '  '] } } } }, { filterNonChat: true })
+
+    for (const result of [missing, malformed, empty, nonStrings]) {
+      expect(result.reasoning).toBeUndefined()
+      expect(result.variants).toBeUndefined()
+    }
+  })
+
   it('leaves malformed metadata unset', () => {
     const result = createLlamaSwapEnricher(null).enrich({
       id: 'invalid-model',
