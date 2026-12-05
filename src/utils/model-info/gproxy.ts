@@ -77,13 +77,13 @@ function stringField(model: Record<string, unknown>, name: string): string | und
   return typeof raw === 'string' && raw.trim().length > 0 ? raw : undefined
 }
 
-function indexRows(rows: unknown, key: 'id' | 'slug', known: ReadonlySet<string>) {
+function indexRows(rows: unknown, key: 'id' | 'slug', known?: ReadonlySet<string>) {
   const index = new Map<string, Record<string, unknown>>()
   for (const entry of Array.isArray(rows) ? rows : []) {
     const model = record(entry)
     if (!model) continue
     const id = stringField(model, key)
-    if (id && known.has(id)) index.set(id, model)
+    if (id && (!known || known.has(id))) index.set(id, model)
   }
   return index
 }
@@ -191,19 +191,21 @@ function mapModelMetadata(
  * Enriches Codex-channel models from the OpenAI-style model list the channel
  * already returns (`data[]` and, optionally, `models[]`).
  *
- * No network request is made unless a `modelInfoEndpoint` is configured. When
- * configured, prepare() performs a single GET for the catalog after the provider
- * model list is known; enrich() stays synchronous, reading metadata inline from
- * the discovered model and falling back to the catalog by exact id/data[] or
- * slug/models[]. Network, HTTP, or JSON failures degrade to inline enrichment so
- * discovery always continues.
+ * `nativeRows` carries the `models[]` entries of the original discovery
+ * payload, so levels advertised outside `data[]` survive without any extra
+ * request. No network request is made unless a `modelInfoEndpoint` is
+ * configured. When configured, prepare() performs a single GET for the
+ * catalog after the provider model list is known; enrich() stays synchronous,
+ * reading metadata inline from the discovered model and falling back to the
+ * catalog by exact id/data[] or slug/models[]. Network, HTTP, or JSON
+ * failures degrade to inline enrichment so discovery always continues.
  */
-export function createGproxyEnricher(options: ModelEnricherDeferredContext): ModelEnricher {
+export function createGproxyEnricher(options: ModelEnricherDeferredContext, nativeRows?: unknown): ModelEnricher {
   const fetcher = options.fetcher ?? globalThis.fetch
   const timeoutMs = options.timeoutMs ?? DEFAULT_GPROXY_TIMEOUT_MS
   const { baseURL, apiKey, endpoint, logger } = options
 
-  let discoveryNative: ReturnType<typeof indexRows> | undefined
+  const nativeBySlug = indexRows(nativeRows, 'slug')
   let catalog: ReturnType<typeof indexCatalog> | undefined
 
   async function loadCatalog(
@@ -237,19 +239,22 @@ export function createGproxyEnricher(options: ModelEnricherDeferredContext): Mod
     }
   }
 
+  function enrich(model: DiscoveredRawModel): ModelEnrichmentResult {
+    return mapModelMetadata(
+      model,
+      nativeBySlug.get(model.id),
+      catalog?.standard.get(model.id),
+      catalog?.native.get(model.id),
+    )
+  }
+
+  if (!endpoint) return { enrich }
+
   return {
-    async prepare(modelIds, discoveryPayload) {
+    enrich,
+    async prepare(modelIds) {
       const known = new Set(modelIds.filter((id) => id.length > 0))
-      discoveryNative = indexRows(record(discoveryPayload)?.models, 'slug', known)
-      catalog = endpoint && known.size > 0 ? await loadCatalog(endpoint, known) : undefined
-    },
-    enrich(model) {
-      return mapModelMetadata(
-        model,
-        discoveryNative?.get(model.id),
-        catalog?.standard.get(model.id),
-        catalog?.native.get(model.id),
-      )
+      if (known.size > 0) catalog = await loadCatalog(endpoint, known)
     },
   }
 }

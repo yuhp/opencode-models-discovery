@@ -35,11 +35,11 @@ const INLINE_REASONER = { id: 'inline-reason', supported_reasoning_levels: ['med
 const INLINE_REASONER_RESULT = { reasoning: true, variants: { medium: { reasoningEffort: 'medium' } } }
 
 describe('gproxy inline metadata (no endpoint)', () => {
-  it('enriches from inline metadata without a network request', async () => {
+  it('enriches from inline metadata with no prepare and no request', () => {
     const fetcher = vi.fn<typeof fetch>()
     const enricher = createGproxyEnricher({ ...CONTEXT, fetcher })
 
-    await enricher.prepare!([])
+    expect(enricher.prepare).toBeUndefined()
 
     const result = enricher.enrich({
       id: 'inline-reason',
@@ -136,15 +136,13 @@ describe('gproxy precedence (inline vs catalog)', () => {
 
   it('uses native discovery levels when the catalog fails and respects explicit inline values', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 500 }))
-    const enricher = createGproxyEnricher({ ...CONTEXT, endpoint: '/catalog', fetcher })
+    const enricher = createGproxyEnricher({ ...CONTEXT, endpoint: '/catalog', fetcher }, [
+      { slug: 'native', supported_reasoning_levels: ['xhigh'] },
+      { slug: 'disabled', thinking_supported: false, supported_reasoning_levels: ['xhigh'] },
+    ])
     const context = { filterNonChat: true }
 
-    await enricher.prepare!(['native', 'disabled'], {
-      models: [
-        { slug: 'native', supported_reasoning_levels: ['xhigh'] },
-        { slug: 'disabled', thinking_supported: false, supported_reasoning_levels: ['xhigh'] },
-      ],
-    })
+    await enricher.prepare!(['native', 'disabled'])
 
     expect(enricher.enrich({ id: 'native' }, context).variants)
       .toEqual({ xhigh: { reasoningEffort: 'xhigh' } })
@@ -158,10 +156,12 @@ describe('gproxy precedence (inline vs catalog)', () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
       data: [{ id: 'dup', reasoning_levels: ['low'] }],
     }))
-    const enricher = createGproxyEnricher({ ...CONTEXT, endpoint: '/catalog', fetcher })
+    const enricher = createGproxyEnricher({ ...CONTEXT, endpoint: '/catalog', fetcher }, [
+      { slug: 'dup', supported_reasoning_levels: ['xhigh'] },
+    ])
     const context = { filterNonChat: true }
 
-    await enricher.prepare!(['dup'], { models: [{ slug: 'dup', supported_reasoning_levels: ['xhigh'] }] })
+    await enricher.prepare!(['dup'])
 
     expect(enricher.enrich({ id: 'dup' }, context).variants)
       .toEqual({ xhigh: { reasoningEffort: 'xhigh' } })

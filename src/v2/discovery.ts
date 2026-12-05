@@ -4,9 +4,10 @@ import { type ProviderDiscoveryOptions } from "./provider-config.js"
 import { mapToDiscoveredV2Model, usesGeneratedEfforts } from "../core/model-mapper.js"
 import { discoverModelDrafts } from "../core/discovery-pipeline.js"
 import { isDiscoveredRawModel } from "../core/model-types.js"
-import { prepareModelEnricher, type ModelEnrichmentResult, type ModelEnricher } from "../core/model-enrichment.js"
+import { prepareModelEnricher, type ModelEnrichmentResult, type ModelEnricher, type ModelEnricherLogger } from "../core/model-enrichment.js"
 import { createDiscoveryCacheEntry, discoveryCacheKey, readDiscoveryCache, serializeModelInfoAliases, writeDiscoveryCache, type DiscoveryCacheBackend, type DiscoveryCacheEntry } from "../core/discovery-cache.js"
 import { resolveModelInfoEnricher } from "../core/enricher-resolver.js"
+import { createGproxyEnricher } from "../utils/model-info/gproxy.js"
 import { ModelInfoFormat } from "../types/plugin-config.js"
 import { createModelsDevReader } from "../utils/models-dev-fetcher.js"
 
@@ -91,6 +92,7 @@ export async function discoverInventory(
     const cacheSupported = cacheConfig?.enabled === true && storage !== undefined
     const cacheReadable = cacheSupported && options?.force !== true
     const endpoint = config.endpoint
+    const isGproxy = config.modelInfoFormat === ModelInfoFormat.Gproxy
     let cached: DiscoveryCacheEntry | undefined
     if (cacheReadable) {
       cached = await readDiscoveryCache(storage, discoveryCacheKey("opencode.models-discovery.v2", provider.id), {
@@ -118,21 +120,22 @@ export async function discoverInventory(
         rawModels = cached.rawModels
         enricher = cachedEnricher(cached.enrichments)
       } else {
+        const modelInfoLogger: ModelEnricherLogger = {
+          warn: (message, context) => logger.warn(message, context),
+          info: (message, context) => logger.info?.(message, context),
+        }
         const [modelsResponse, resolvedEnricher] = await Promise.all([
           fetcher(url, {
             headers,
             signal: AbortSignal.timeout(config.timeoutMs),
           }),
-          resolveModelInfoEnricher({
+          isGproxy ? undefined : resolveModelInfoEnricher({
             baseURL,
             apiKey: resolvedApiKey,
             providerName: provider.id,
             modelsDevData: modelsDev.models,
             fetcher,
-            logger: {
-              warn: (message, context) => logger.warn(message, context),
-              info: (message, context) => logger.info?.(message, context),
-            },
+            logger: modelInfoLogger,
           }, {
             format: config.modelInfoFormat,
             endpoint: config.modelInfoEndpoint,
@@ -163,7 +166,7 @@ export async function discoverInventory(
           return
         }
 
-        const payload = await modelsResponse.json() as { data?: unknown }
+        const payload = await modelsResponse.json() as { data?: unknown; models?: unknown }
         if (!Array.isArray(payload?.data)) {
           logger.warn(`Model discovery returned invalid payload for provider "${provider.id}": expected array in "data" property`, {
             provider: provider.id,
@@ -179,13 +182,20 @@ export async function discoverInventory(
           return
         }
         rawModels = payload.data
-        enricher = resolvedEnricher
-        const modelIds = rawModels.filter(isDiscoveredRawModel).map((model) => model.id)
-        if (config.modelInfoFormat === ModelInfoFormat.Gproxy) {
-          await prepareModelEnricher(enricher, modelIds, payload)
-        } else {
-          await prepareModelEnricher(enricher, modelIds)
-        }
+        enricher = isGproxy
+          ? createGproxyEnricher({
+              baseURL,
+              apiKey: resolvedApiKey,
+              endpoint: config.modelInfoEndpoint,
+              timeoutMs: config.timeoutMs,
+              fetcher,
+              logger: modelInfoLogger,
+            }, payload.models)
+          : resolvedEnricher
+        await prepareModelEnricher(
+          enricher,
+          rawModels.filter(isDiscoveredRawModel).map((model) => model.id),
+        )
       }
 
         const enrichments: Record<string, ModelEnrichmentResult> = {}
