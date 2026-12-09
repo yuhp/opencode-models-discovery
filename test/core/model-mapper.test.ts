@@ -48,6 +48,10 @@ describe('shared model projections', () => {
     })
   })
 
+  it('omits a limit without context from the V1 model shape', () => {
+    expect(mapToV1Model(draft({ limit: { output: 16_384 } }))).not.toHaveProperty('limit')
+  })
+
   it('uses declared efforts only for the V2 reasoning fallback', () => {
     const names = ['xhigh']
     expect(mapToDiscoveredV2Model(draft({ reasoning: true }), { ...options, declaredEfforts: names }).variants)

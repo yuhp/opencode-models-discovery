@@ -73,12 +73,13 @@ export function createBifrostEnricher(_data: unknown): ModelEnricher {
         variants?: Record<string, { reasoningEffort: string }>
       } = {}
 
-      if (hasUsableNumber(context)) {
-        result.limit = {
-          context,
-          ...(hasUsableNumber(input) ? { input } : {}),
-          ...(hasUsableNumber(output) ? { output } : {}),
-        }
+      const limit = {
+        ...(hasUsableNumber(context) ? { context } : {}),
+        ...(hasUsableNumber(input) ? { input } : {}),
+        ...(hasUsableNumber(output) ? { output } : {}),
+      }
+      if (Object.keys(limit).length > 0) {
+        result.limit = limit
       }
 
       const name = model.normalized_name
