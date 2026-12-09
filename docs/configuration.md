@@ -57,6 +57,8 @@ Optionally, you can set `providers.<id>.settings.integrationID` if you want a pr
 
 The V2 adapter does not use the V1 persisted disk-cache format or V1 XDG auth-store fallback. V2 caching is disabled by default. When `modelsDiscovery.cache.enabled` is `true`, V2 stores the raw model-list response and enrichment results through the host-provided `ctx.storage` API. `ttlSeconds` defaults to `86400` seconds (24 hours). The `models_discovery_status` tool accepts `rawCache: true` to include cached raw models and enrichments in its report. The V2 adapter also provides the native TUI commands `/models-discovery-refresh` and `/models-discovery-console`, plus the `models_discovery_refresh` and `models_discovery_status` agent tools. `/models-discovery-console` opens a unified console for browsing Providers → models → structured model metadata and for inspecting or clearing caches. Use `/models-discovery-console status --provider hyy` to filter the browser to one Provider. Per-model overrides use the `overrides:<providerID>:<modelID>` storage namespace and are independent from discovery cache clearing. After rebuilding a local plugin, restart the OpenCode v2 background service with `opencode service restart`.
 
+On a V2 cache hit, Bifrost, vLLM, llama-swap, OmniRoute, and OpenRouter reapply their inline metadata parsers to the cached model list using the current discovery settings. Formats that use a separate metadata source reuse their saved enrichment results.
+
 ### Hot-reloading and Deleting Settings in OpenCode v2
 
 OpenCode v2 watches `opencode.json` and emits `config.updated` lifecycle events when the file changes. The plugin subscribes to these events and automatically refreshes provider configurations and discovered models.

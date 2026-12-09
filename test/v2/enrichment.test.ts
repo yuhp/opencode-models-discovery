@@ -95,6 +95,46 @@ describe("V2 provider discovery with metadata enrichment", () => {
     expect(fetcher).toHaveBeenCalledOnce()
   })
 
+  it("uses current OmniRoute filters and metadata on a cache hit", async () => {
+    const provider = {
+      id: "local",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: "http://127.0.0.1:1234/v1" },
+    }
+    const options = (filterNonChat: boolean) => new Map([
+      [provider.id, parseProviderDiscoveryOptions({
+        enabled: true,
+        filterNonChat,
+        modelInfoFormat: ModelInfoFormat.OmniRoute,
+        cache: { enabled: true },
+      })!],
+    ])
+    const fetcher = vi.fn(async () => Response.json({
+      data: [{ id: "ranker", mode: "rerank", context_length: 8_192, input_modalities: ["text", "image"] }],
+    }))
+    const cache = new Map<string, JsonValue>()
+    const storage = {
+      get: async (key: string) => cache.get(key),
+      set: async (key: string, value: JsonValue) => { cache.set(key, value) },
+    }
+
+    const filtered = await discoverInventory([provider], options(true), fetcher, storage)
+    expect(filtered.get(provider.id)?.has("ranker")).toBe(false)
+
+    const cached = await discoverInventory([provider], options(false), fetcher, storage)
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(cached.get(provider.id)?.get("ranker")).toMatchObject({
+      limit: { context: 8_192 },
+      capabilities: { input: ["text", "image"] },
+    })
+
+    const refreshed = await discoverInventory([provider], options(false), fetcher, storage, { force: true })
+    const filteredAgain = await discoverInventory([provider], options(true), fetcher, storage)
+    expect(cached).toEqual(refreshed)
+    expect(filteredAgain).toEqual(filtered)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
   it("enriches Gproxy Codex-channel models inline without a second catalog request", async () => {
     const options = new Map([
       ["local", parseProviderDiscoveryOptions({

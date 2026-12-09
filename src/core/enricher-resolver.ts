@@ -11,6 +11,14 @@ export const DEFAULT_LMSTUDIO_ENDPOINT = '/api/v1/models'
 export const DEFAULT_LOCALAI_ENDPOINT = '/v1/models/capabilities'
 export const DEFAULT_ENRICHER_TIMEOUT_MS = 5000
 
+const INLINE_MODEL_INFO_FORMATS = new Set<ModelInfoFormat>([
+  ModelInfoFormat.Bifrost,
+  ModelInfoFormat.VLLM,
+  ModelInfoFormat.LlamaSwap,
+  ModelInfoFormat.OmniRoute,
+  ModelInfoFormat.OpenRouter,
+])
+
 export interface ModelInfoResolutionOptions {
   readonly format?: ModelInfoFormat | string
   readonly endpoint?: string
@@ -36,9 +44,11 @@ export function resolveCachedModelInfoEnricher(
   format: ModelInfoFormat | undefined,
   enrichments: Readonly<Record<string, ModelEnrichmentResult>>,
 ): ModelEnricher {
-  // Older Bifrost snapshots dropped input/output limits when context was missing.
-  // All Bifrost enrichment can be rebuilt from the cached model row.
-  const inlineEnricher = format === ModelInfoFormat.Bifrost ? createModelEnricher(format, null) : undefined
+  // Inline formats only need the raw row, so apply the current parser and filters
+  // even when the stored enrichment predates them or the row was previously excluded.
+  const inlineEnricher = format !== undefined && INLINE_MODEL_INFO_FORMATS.has(format)
+    ? createModelEnricher(format, null)
+    : undefined
   return inlineEnricher ?? {
     enrich(model) {
       return enrichments[model.id] ?? {}
@@ -80,13 +90,7 @@ export async function resolveModelInfoEnricher(
     return enricher
   }
 
-  if (
-    format === ModelInfoFormat.Bifrost ||
-    format === ModelInfoFormat.VLLM ||
-    format === ModelInfoFormat.LlamaSwap ||
-    format === ModelInfoFormat.OmniRoute ||
-    format === ModelInfoFormat.OpenRouter
-  ) {
+  if (INLINE_MODEL_INFO_FORMATS.has(format)) {
     return createModelEnricher(format, null)
   }
 

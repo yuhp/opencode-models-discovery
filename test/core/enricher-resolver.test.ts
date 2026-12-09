@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { resolveModelInfoEnricher, buildModelInfoURL } from '../../src/core/enricher-resolver'
+import { resolveCachedModelInfoEnricher, resolveModelInfoEnricher, buildModelInfoURL } from '../../src/core/enricher-resolver'
 import { prepareModelEnricher } from '../../src/core/model-enrichment'
 import { ModelInfoFormat } from '../../src/types/plugin-config'
 
@@ -32,6 +32,23 @@ describe('shared enricher resolver', () => {
 
     expect(enricher).toBeDefined()
     expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [ModelInfoFormat.Bifrost, { context_length: 8_192 }],
+    [ModelInfoFormat.VLLM, { max_model_len: 8_192 }],
+    [ModelInfoFormat.LlamaSwap, { context_length: 8_192 }],
+    [ModelInfoFormat.OmniRoute, { context_length: 8_192 }],
+    [ModelInfoFormat.OpenRouter, { context_length: 8_192 }],
+  ] as const)('rebuilds %s enrichment from the cached row', async (format, fields) => {
+    const model = { id: 'model', ...fields }
+    const context = { filterNonChat: true }
+    const cached = resolveCachedModelInfoEnricher(format, { model: { limit: { context: 4_096 } } })
+    const live = await resolveModelInfoEnricher({ baseURL: 'http://127.0.0.1:8000' }, { format })
+
+    const enrichment = cached.enrich(model, context)
+    expect(enrichment.limit?.context).toBe(8_192)
+    expect(enrichment).toEqual(live?.enrich(model, context))
   })
 
   it('prepares GPROXY native metadata through the shared registry', async () => {
