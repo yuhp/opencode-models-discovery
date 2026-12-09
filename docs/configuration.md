@@ -521,7 +521,7 @@ For each discovered model, the plugin maps `context_length` and `top_provider.ma
 
 ### Bifrost Model Info
 
-Use `modelInfoFormat: "bifrost"` for a Bifrost AI Gateway provider. It reads Bifrost's documented inline metadata from the same `/v1/models` response and does not make another metadata request.
+Use `modelInfoFormat: "bifrost"` for a Bifrost AI Gateway provider. It reads inline metadata from the same `/v1/models` response and does not make another metadata request. For the context window, it uses the smallest positive, finite value reported in `context_length` or `max_context_length`.
 
 ```jsonc
 {
