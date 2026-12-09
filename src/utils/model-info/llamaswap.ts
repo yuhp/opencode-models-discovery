@@ -45,8 +45,6 @@ function resolveContextLength(...declarations: unknown[]): number | undefined {
   return declared.length > 0 ? Math.min(...declared) : undefined
 }
 
-const REASONING_EFFORT_KEY = 'reasoningEffort'
-
 /**
  * Builds reasoning-effort variants from a llama-swap `metadata.reasoning`
  * block (passed through under `meta.llamaswap.reasoning`).
@@ -55,13 +53,10 @@ const REASONING_EFFORT_KEY = 'reasoningEffort'
  * Otherwise the advertised `efforts` list becomes one variant per level.
  * llama-swap efforts are a config-defined whitelist, so they are preserved
  * verbatim (mirroring the gproxy enricher) instead of being filtered
- * against the shared effort set; only non-string entries are dropped.
- * A missing, malformed, or empty `efforts` list yields no variants — the
- * mapper's generated low/medium/high fallback can still apply when the
- * model is otherwise marked as reasoning.
+ * against the shared effort set. An explicitly empty list blocks defaults.
  */
 function reasoningVariants(value: unknown): {
-  reasoning: boolean
+  reasoning?: boolean
   variants?: Record<string, { reasoningEffort: string }>
 } | undefined {
   const reasoning = getRecord(value)
@@ -69,17 +64,14 @@ function reasoningVariants(value: unknown): {
 
   if (reasoning.supported === false) return { reasoning: false }
 
-  if (!Array.isArray(reasoning.efforts)) return undefined
-
-  const variants: Record<string, { reasoningEffort: string }> = {}
-  for (const effort of reasoning.efforts) {
-    if (typeof effort !== 'string') continue
-    const normalized = effort.trim().toLowerCase()
-    if (normalized.length === 0) continue
-    variants[normalized] = { [REASONING_EFFORT_KEY]: normalized }
-  }
-
-  return Object.keys(variants).length > 0 ? { reasoning: true, variants } : undefined
+  const support = reasoning.supported === true ? { reasoning: true } : undefined
+  if (!Array.isArray(reasoning.efforts)) return support
+  if (!reasoning.efforts.length) return { ...support, variants: {} }
+  const levels = reasoning.efforts.filter((level): level is string => typeof level === 'string' && !!level.trim())
+  return levels.length ? {
+    reasoning: true,
+    variants: Object.fromEntries(levels.map(level => [level, { reasoningEffort: level }])),
+  } : support
 }
 
 export function createLlamaSwapEnricher(_data: unknown): ModelEnricher {
@@ -120,10 +112,7 @@ export function createLlamaSwapEnricher(_data: unknown): ModelEnricher {
       }
 
       const reasoning = reasoningVariants(llamaSwapMetadata?.reasoning)
-      if (reasoning) {
-        result.reasoning = reasoning.reasoning
-        if (reasoning.variants) result.variants = reasoning.variants
-      }
+      if (reasoning) Object.assign(result, reasoning)
       return result
     },
   }

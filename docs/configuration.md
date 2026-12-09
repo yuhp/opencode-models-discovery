@@ -460,7 +460,7 @@ The plugin also reads reasoning-effort metadata from `meta.llamaswap.reasoning`.
 - `efforts` is a list of reasoning-effort levels, for example `["low", "medium", "high", "xhigh"]`. The plugin builds one model variant per level and sends the selected level as `reasoningEffort` on each request.
 - `default` records the level the model uses when no variant is selected. The plugin does not send this field; the server applies its own default.
 
-Effort levels are preserved as written. The plugin does not filter them against a fixed set, because the `efforts` list is a config-defined whitelist for the model. Only non-string entries are dropped. A missing, malformed, or empty `efforts` list produces no variants. See the [llama-swap configuration example](./config_example/llama-swap.md) for a complete setup.
+Effort names are case-sensitive; non-string and blank entries are ignored. With `supported: true`, a missing or malformed list leaves V2's default effort choices available. An explicit `efforts: []` keeps reasoning enabled but publishes no effort choices. See the [llama-swap configuration example](./config_example/llama-swap.md) for a complete setup.
 
 ### OmniRoute Model Info
 

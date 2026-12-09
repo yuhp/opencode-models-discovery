@@ -89,7 +89,9 @@ describe('native llama-swap enricher', () => {
     const empty = createLlamaSwapEnricher(null).enrich({ id: 'c', meta: { llamaswap: { reasoning: { supported: true, efforts: [] } } } }, { filterNonChat: true })
     const nonStrings = createLlamaSwapEnricher(null).enrich({ id: 'd', meta: { llamaswap: { reasoning: { supported: true, efforts: [42, null, '  '] } } } }, { filterNonChat: true })
 
-    for (const result of [missing, malformed, empty, nonStrings]) {
+    expect(empty).toEqual({ reasoning: true, variants: {} })
+    expect(nonStrings).toEqual({ reasoning: true })
+    for (const result of [missing, malformed]) {
       expect(result.reasoning).toBeUndefined()
       expect(result.variants).toBeUndefined()
     }
