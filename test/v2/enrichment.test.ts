@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import type { JsonValue } from "../../src/core/discovery-cache.js"
+import { createDiscoveryCacheEntry, discoveryCacheKey, writeDiscoveryCache, type JsonValue } from "../../src/core/discovery-cache.js"
 import { discoverInventory } from "../../src/v2/discovery.js"
 import { parseProviderDiscoveryOptions } from "../../src/v2/provider-config.js"
 import { ModelInfoFormat } from "../../src/types/plugin-config.js"
@@ -44,7 +44,7 @@ describe("V2 provider discovery with metadata enrichment", () => {
     expect((model as any).reasoning).toBe(true)
   })
 
-  it("preserves Bifrost limits reported without context, including on a cache hit", async () => {
+  it("preserves Bifrost limits reported without context, including in a pre-upgrade cache", async () => {
     const provider = {
       id: "local",
       package: "@opencode/ai/providers/openai-compatible",
@@ -57,27 +57,41 @@ describe("V2 provider discovery with metadata enrichment", () => {
         cache: { enabled: true },
       })!],
     ])
-    const fetcher = vi.fn(async () => Response.json({
-      data: [
-        { id: "nvidia_nim/meta/muse-glimmer-30b", max_output_tokens: 16_384 },
-        { id: "bifrost-input-only", max_input_tokens: 64_000 },
-        { id: "bifrost-small-context", context_length: 8_000, max_output_tokens: 16_384 },
-      ],
-    }))
+    const rawModels = [
+      { id: "nvidia_nim/meta/muse-glimmer-30b", max_output_tokens: 16_384 },
+      { id: "bifrost-input-only", max_input_tokens: 64_000 },
+      { id: "bifrost-small-context", context_length: 8_000, max_output_tokens: 16_384 },
+    ]
+    const fetcher = vi.fn(async () => Response.json({ data: rawModels }))
     const cache = new Map<string, JsonValue>()
     const storage = {
       get: async (key: string) => cache.get(key),
       set: async (key: string, value: JsonValue) => { cache.set(key, value) },
     }
 
-    const first = await discoverInventory([provider], options, fetcher, storage)
+    await writeDiscoveryCache(storage, discoveryCacheKey("opencode.models-discovery.v2", provider.id), createDiscoveryCacheEntry({
+      providerID: provider.id,
+      baseURL: provider.settings.baseURL,
+      endpoint: "/v1/models",
+      modelInfoFormat: ModelInfoFormat.Bifrost,
+    }, rawModels, {
+      "nvidia_nim/meta/muse-glimmer-30b": {},
+      "bifrost-input-only": {},
+      "bifrost-small-context": { limit: { context: 8_000, output: 16_384 } },
+    }))
+
+    const upgraded = await discoverInventory([provider], options, fetcher, storage)
+    expect(fetcher).not.toHaveBeenCalled()
+
+    const refreshed = await discoverInventory([provider], options, fetcher, storage, { force: true })
     const cached = await discoverInventory([provider], options, fetcher, storage)
 
-    const models = first.get(provider.id)
+    const models = upgraded.get(provider.id)
     expect(models?.get("nvidia_nim/meta/muse-glimmer-30b")?.limit).toEqual({ context: 200_000, output: 16_384 })
     expect(models?.get("bifrost-input-only")?.limit).toEqual({ context: 200_000, input: 64_000, output: 32_000 })
     expect(models?.get("bifrost-small-context")?.limit).toEqual({ context: 8_000, output: 8_000 })
-    expect(cached).toEqual(first)
+    expect(refreshed).toEqual(upgraded)
+    expect(cached).toEqual(refreshed)
     expect(fetcher).toHaveBeenCalledOnce()
   })
 

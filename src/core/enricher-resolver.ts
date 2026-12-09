@@ -2,6 +2,7 @@ import { ModelInfoFormat } from '../types/plugin-config'
 import { createDeferredModelEnricher, createModelEnricher, isSupportedModelInfoFormat, type ModelEnricher } from '../utils/model-info/index'
 import { fetchModelsDevData, DEFAULT_MODELS_DEV_URL } from '../utils/models-dev-fetcher'
 import { buildModelInfoURL } from './model-info-url'
+import type { ModelEnrichmentResult } from './model-enrichment'
 
 export { buildModelInfoURL } from './model-info-url'
 
@@ -29,6 +30,20 @@ export interface ModelInfoResolverContext {
   readonly providerName?: string
   readonly fetcher?: typeof fetch
   readonly logger?: ModelInfoResolverLogger
+}
+
+export function resolveCachedModelInfoEnricher(
+  format: ModelInfoFormat | undefined,
+  enrichments: Readonly<Record<string, ModelEnrichmentResult>>,
+): ModelEnricher {
+  // Older Bifrost snapshots dropped input/output limits when context was missing.
+  // All Bifrost enrichment can be rebuilt from the cached model row.
+  const inlineEnricher = format === ModelInfoFormat.Bifrost ? createModelEnricher(format, null) : undefined
+  return inlineEnricher ?? {
+    enrich(model) {
+      return enrichments[model.id] ?? {}
+    },
+  }
 }
 
 /**
