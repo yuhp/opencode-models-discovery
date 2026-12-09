@@ -14,7 +14,7 @@ OpenCode v2 uses `plugins` and `providers`. The plugin can be declared directly 
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.0"
+    "opencode-models-discovery@2.4.1"
   ],
   "providers": {
     "my-provider": {
@@ -369,7 +369,7 @@ The plugin currently supports thirteen model info formats:
 | `"models.dev"` | `https://models.dev/models.json` | No | Uses the public models.dev metadata index; supplements reasoning variants from `api.json`; limits advertised inline by the provider take precedence |
 | `"vllm"` | Fields in the provider's `/v1/models` response | No | Reads vLLM-style `max_model_len` when present |
 | `"lmstudio"` | LM Studio 0.4.0+ `/api/v1/models` inventory | No | Uses `/api/v1/models` by default; set `modelInfoEndpoint` for another path |
-| `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, and function-calling metadata when present |
+| `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, function-calling, and reasoning-effort metadata when present |
 | `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads inline limits (`context_length`, falling back to the `max_input_tokens` window), modalities, and capabilities when present; skips non-`chat` `mode` entries when `filterNonChat` is enabled |
 | `"openrouter"` | Fields in OpenRouter's `/v1/models` response | No | Reads OpenRouter inline limits, modalities, pricing, capabilities, and reasoning metadata when present |
 | `"ollama"` | Ollama's `/api/show` per-model endpoint | No | Uses `/api/show` by default; makes one POST per discovered model id; set `modelInfoEndpoint` for another path or a proxy URL |
@@ -453,6 +453,14 @@ Use `modelInfoFormat: "llama-swap"` for a [llama-swap](https://github.com/mostly
 ```
 
 For each discovered model, the plugin resolves `limit.context` from the positive values in `context_length` and `meta.n_ctx`. When both are present, it uses the smaller value as the effective context window: `context_length` may describe the model's declared or configured maximum, while `meta.n_ctx` may describe the context allocated by the loaded llama.cpp instance. This avoids advertising a context window larger than either value. When only one is present, that value is used; when neither is valid, the context limit remains unset. Because llama-swap does not always report a distinct output limit, the plugin resolves a safe default output limit bounded by the context window and capped at OpenCode's default 32,000 output tokens. Optional `meta.llamaswap.max_input_tokens` and `meta.llamaswap.max_output_tokens` values override the corresponding limits when present. It maps `architecture.input_modalities` and `architecture.output_modalities` to lower-case OpenCode modalities, and maps `capabilities.function_calling` or a `tools` entry in `supported_parameters` to `tool_call`. When `smartModelName: true` is set, a non-empty llama-swap `name` becomes the display name. Missing or malformed metadata is left unset.
+
+The plugin also reads reasoning-effort metadata from `meta.llamaswap.reasoning`. llama-swap passes a model's `metadata` block through to this location unchanged, so a `metadata.reasoning` entry in the llama-swap config becomes the source of truth for reasoning discovery. The block supports three fields:
+
+- `supported: false` marks the model as not supporting reasoning. The plugin suppresses generated variants for that model.
+- `efforts` is a list of reasoning-effort levels, for example `["low", "medium", "high", "xhigh"]`. The plugin builds one model variant per level and sends the selected level as `reasoningEffort` on each request.
+- `default` records the level the model uses when no variant is selected. The plugin does not send this field; the server applies its own default.
+
+Effort names are case-sensitive; non-string and blank entries are ignored. With `supported: true`, a missing or malformed list leaves V2's default effort choices available. An explicit `efforts: []` keeps reasoning enabled but publishes no effort choices. See the [llama-swap configuration example](./config_example/llama-swap.md) for a complete setup.
 
 ### OmniRoute Model Info
 
@@ -565,7 +573,9 @@ For each discovered model, the plugin maps:
 - `toolCall`: inspects `supported_parameters` for `'tools'` or `'tool_choice'`;
 - `reasoning` and reasoning variants: reads advertised effort levels from `reasoning_levels` or `supported_reasoning_levels` (supporting string lists or `[{ effort }]` objects). Advertised efforts are preserved verbatim without case folding or whitelist restriction, generating corresponding OpenCode reasoning variants. An explicit `thinking_supported: false` disables reasoning and suppresses variants.
 
-If a `modelInfoEndpoint` is configured (for example, `/v1/models` or a custom catalog path), the plugin makes a single GET request per discovery run to fetch the catalog and fill in fields that are absent inline. It matches entries by `id` (in `data[]`) or `slug` (in `models[]`), with `data[]` taking precedence on ID collisions. Catalog-only extra models never surface, and inline metadata always takes priority over catalog fields. If the catalog request fails or times out, the plugin degrades gracefully to inline metadata without interrupting discovery.
+On OpenCode V2, discovery also reads effort levels from `models[]` in the same response, matching its `slug` exactly against the discovered `data[].id`. The standard row's levels take precedence; the matching native row fills in missing or unusable levels before consulting a separate catalog. An explicit empty list blocks fallback. Only entries in `data[]` are discoverable, and this lookup does not make an extra request.
+
+If a `modelInfoEndpoint` is configured (for example, `/v1/models` or a custom catalog path), the plugin fetches the catalog with one GET request when fresh discovery returns at least one valid model ID. An empty model list or a V2 discovery cache hit skips this request. The plugin matches catalog entries by `id` (in `data[]`) or `slug` (in `models[]`). On collisions the standard `data[]` entry supplies the catalog metadata, with `models[]` serving as a fallback for missing or unusable effort levels. An explicit empty level list blocks that fallback. Catalog-only extra models never surface. If the catalog request fails or times out, discovery continues using the main response.
 
 ### LiteLLM Model Info
 
@@ -869,7 +879,7 @@ For providers with custom metadata paths or non-standard behavior:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.0"
+    "opencode-models-discovery@2.4.1"
   ],
   "providers": {
     "lmstudio": {
@@ -918,7 +928,7 @@ In this example:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.0"
+    "opencode-models-discovery@2.4.1"
   ],
   "providers": {
     "ollama": {

@@ -23,9 +23,10 @@ describe("V2 deferred enricher preparation", () => {
   })
 
   it("prepares a resolved enricher with the discovered model ids", async () => {
+    const payload = { data: [{ id: "alpha" }, { id: "beta" }] }
     const fetcher = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ data: [{ id: "alpha" }, { id: "beta" }] }),
+      json: async () => payload,
     })
     const options = new Map([
       ["local", parseProviderDiscoveryOptions({
@@ -36,10 +37,10 @@ describe("V2 deferred enricher preparation", () => {
 
     await discoverInventory([provider], options, fetcher as unknown as typeof fetch)
 
-    expect(prepareModelEnricher).toHaveBeenCalledOnce()
-    expect(prepareModelEnricher).toHaveBeenCalledWith(
+    expect(prepareModelEnricher).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ enrich: expect.any(Function) }),
       ["alpha", "beta"],
+      { discoveryPayload: payload },
     )
   })
 

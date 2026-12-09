@@ -16,6 +16,11 @@ export interface ModelEnricherLogger {
   info?(message: string, context?: Record<string, unknown>): void
 }
 
+/** Optional context supplied to deferred hydration by discovery adapters. */
+export interface ModelEnricherPreparationContext {
+  readonly discoveryPayload: unknown
+}
+
 /**
  * Request bindings passed to deferred enricher factories at resolution time.
  * Format modules use these to construct an enricher that performs per-model
@@ -58,7 +63,10 @@ export interface ModelEnricher {
    * Individual failures must degrade to "no enrichment" for that model and
    * must not reject; enrichment is always best-effort.
    */
-  prepare?(modelIds: readonly string[]): Promise<void>
+  prepare?(
+    modelIds: readonly string[],
+    context?: ModelEnricherPreparationContext,
+  ): Promise<void>
 
   enrich(model: DiscoveredRawModel, context: ModelEnrichmentContext): ModelEnrichmentResult
 }
@@ -74,10 +82,15 @@ export interface ModelEnricher {
 export async function prepareModelEnricher(
   enricher: ModelEnricher | undefined,
   modelIds: readonly string[],
+  context?: ModelEnricherPreparationContext,
 ): Promise<void> {
   if (!enricher?.prepare) return
   try {
-    await enricher.prepare(modelIds)
+    if (context === undefined) {
+      await enricher.prepare(modelIds)
+    } else {
+      await enricher.prepare(modelIds, context)
+    }
   } catch {
     // Deferred enrichment is best-effort; discovery must continue.
   }

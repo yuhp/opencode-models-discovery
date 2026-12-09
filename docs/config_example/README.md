@@ -39,6 +39,7 @@ Do not paste secrets into public issues or pull requests. Configure provider cre
 - [A2Agent](a2agent.md)
 - [AI-ROUTER](ai-router.md)
 - [DeepSeek](deepseek.md)
+- [llama-swap](llama-swap.md)
 - [UberLLM](uberllm.md)
 
 ## Community Example PR Scope
