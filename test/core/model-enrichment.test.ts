@@ -49,10 +49,23 @@ describe('shared model enrichment contract', () => {
 
     await prepareModelEnricher(enricher, ['alpha', 'beta'])
 
-    expect(prepare).toHaveBeenCalledOnce()
-    expect(prepare).toHaveBeenCalledWith(['alpha', 'beta'])
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(['alpha', 'beta'])
     const result = enrichModelDraft({ id: 'alpha', name: 'alpha', raw: { id: 'alpha' } }, enricher)
     expect(result.draft.limit).toEqual({ context: 5 })
+  })
+
+  it('forwards optional discovery context to deferred preparation', async () => {
+    const prepare = vi.fn(async () => {})
+    const context = {
+      discoveryPayload: {
+        data: [{ id: 'alpha' }],
+        models: [{ slug: 'alpha' }],
+      },
+    }
+
+    await prepareModelEnricher({ prepare, enrich: () => ({}) }, ['alpha'], context)
+
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(['alpha'], context)
   })
 
   it('treats deferred preparation failures as best-effort', async () => {
