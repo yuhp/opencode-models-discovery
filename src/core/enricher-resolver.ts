@@ -82,7 +82,7 @@ export async function resolveModelInfoEnricher(
     timeoutMs: options.timeoutMs ?? DEFAULT_ENRICHER_TIMEOUT_MS,
     fetcher: context.fetcher,
     logger: context.logger,
-  })
+  }, context.modelsDevData)
   if (deferred) return deferred
 
   if (
