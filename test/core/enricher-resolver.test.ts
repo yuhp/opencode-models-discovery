@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { resolveModelInfoEnricher, buildModelInfoURL } from '../../src/core/enricher-resolver'
+import { prepareModelEnricher } from '../../src/core/model-enrichment'
 import { ModelInfoFormat } from '../../src/types/plugin-config'
 
 describe('shared enricher resolver', () => {
@@ -30,6 +31,36 @@ describe('shared enricher resolver', () => {
     )
 
     expect(enricher).toBeDefined()
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('prepares GPROXY native metadata through the shared registry', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+    const enricher = await resolveModelInfoEnricher(
+      { baseURL: 'https://gproxy.example/v1', fetcher },
+      { format: ModelInfoFormat.Gproxy },
+    )
+
+    expect(enricher).toBeDefined()
+    expect(fetcher).not.toHaveBeenCalled()
+
+    await prepareModelEnricher(enricher, ['reasoner'], {
+      discoveryPayload: {
+        data: [{ id: 'reasoner', thinking_supported: true }],
+        models: [
+          { slug: 'reasoner', supported_reasoning_levels: ['low', 'xhigh'] },
+          { slug: 'catalog-only', supported_reasoning_levels: ['high'] },
+        ],
+      },
+    })
+
+    expect(enricher!.enrich({ id: 'reasoner' }, { filterNonChat: true })).toEqual({
+      reasoning: true,
+      variants: {
+        low: { reasoningEffort: 'low' },
+        xhigh: { reasoningEffort: 'xhigh' },
+      },
+    })
     expect(fetcher).not.toHaveBeenCalled()
   })
 

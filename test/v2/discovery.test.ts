@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 import { discoverInventory } from "../../src/v2/discovery.js"
 import { parseProviderDiscoveryOptions } from "../../src/v2/provider-config.js"
+import { createProviderController } from "../../src/v2/catalog.js"
+import type { JsonValue } from "../../src/core/discovery-cache.js"
 
 const options = new Map([["local", parseProviderDiscoveryOptions({
   enabled: true,
@@ -12,6 +14,61 @@ const options = new Map([["local", parseProviderDiscoveryOptions({
 })!]])
 
 describe("V2 provider discovery", () => {
+  it.each([
+    { endpoint: "/local/v1/models", id: "Qwen4-35B-A3B", efforts: ["off", "low", "high", "xhigh"] },
+    { endpoint: "/codex/v1/models", id: "gpt-6.2-sol", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+  ])("publishes and caches gproxy variants advertised by $endpoint", async ({ endpoint, id, efforts }) => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({
+      data: [{ id, thinking_supported: true }],
+      models: [
+        { slug: id, supported_reasoning_levels: efforts.map(effort => ({ effort })) },
+        { slug: "catalog-only", supported_reasoning_levels: ["low"] },
+      ],
+    }))
+    const provider = {
+      id: "gproxy",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: "https://gproxy.example/v1" },
+    }
+    const discovery = new Map([[provider.id, parseProviderDiscoveryOptions({
+      enabled: true,
+      endpoint,
+      modelInfoFormat: "gproxy",
+      cache: { enabled: true },
+    })!]])
+    const cache = new Map<string, JsonValue>()
+    const storage = {
+      get: async (key: string) => cache.get(key),
+      set: async (key: string, value: JsonValue) => { cache.set(key, value) },
+    }
+
+    const inventory = await discoverInventory([provider], discovery, fetcher, storage)
+    const cached = await discoverInventory([provider], discovery, fetcher, storage)
+    expect(cached).toEqual(inventory)
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(`https://gproxy.example${endpoint}`, expect.any(Object))
+
+    const controller = createProviderController(
+      { provider: { reload: vi.fn() } } as never,
+      [provider],
+      providerID => `integration.${providerID}`,
+    )
+    const set = vi.fn()
+    await controller.replaceInventory(cached)
+    controller.transform({
+      get: vi.fn().mockReturnValue({ provider: { integrationID: "integration.gproxy" }, models: new Map() }),
+      models: { set },
+    } as never)
+
+    expect(set).toHaveBeenCalledExactlyOnceWith(provider.id, [expect.objectContaining({
+      id,
+      variants: efforts.map(effort => ({ id: effort, settings: { reasoningEffort: effort } })),
+    })])
+
+    const refreshed = await discoverInventory([provider], discovery, fetcher, storage, { force: true })
+    expect(refreshed).toEqual(inventory)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
   it("persists raw models in storage and reprocesses them on a fresh cache hit", async () => {
     const cache = new Map<string, unknown>()
     const storage = {

@@ -4,7 +4,7 @@ import { type ProviderDiscoveryOptions } from "./provider-config.js"
 import { mapToDiscoveredV2Model, usesGeneratedEfforts } from "../core/model-mapper.js"
 import { discoverModelDrafts } from "../core/discovery-pipeline.js"
 import { isDiscoveredRawModel } from "../core/model-types.js"
-import { prepareModelEnricher, type ModelEnrichmentResult, type ModelEnricher } from "../core/model-enrichment.js"
+import { prepareModelEnricher, type ModelEnrichmentResult, type ModelEnricher, type ModelEnricherLogger } from "../core/model-enrichment.js"
 import { createDiscoveryCacheEntry, discoveryCacheKey, readDiscoveryCache, serializeModelInfoAliases, writeDiscoveryCache, type DiscoveryCacheBackend, type DiscoveryCacheEntry } from "../core/discovery-cache.js"
 import { resolveModelInfoEnricher } from "../core/enricher-resolver.js"
 import { ModelInfoFormat } from "../types/plugin-config.js"
@@ -118,6 +118,10 @@ export async function discoverInventory(
         rawModels = cached.rawModels
         enricher = cachedEnricher(cached.enrichments)
       } else {
+        const modelInfoLogger: ModelEnricherLogger = {
+          warn: (message, context) => logger.warn(message, context),
+          info: (message, context) => logger.info?.(message, context),
+        }
         const [modelsResponse, resolvedEnricher] = await Promise.all([
           fetcher(url, {
             headers,
@@ -129,10 +133,7 @@ export async function discoverInventory(
             providerName: provider.id,
             modelsDevData: modelsDev.models,
             fetcher,
-            logger: {
-              warn: (message, context) => logger.warn(message, context),
-              info: (message, context) => logger.info?.(message, context),
-            },
+            logger: modelInfoLogger,
           }, {
             format: config.modelInfoFormat,
             endpoint: config.modelInfoEndpoint,
@@ -163,7 +164,7 @@ export async function discoverInventory(
           return
         }
 
-        const payload = await modelsResponse.json() as { data?: unknown }
+        const payload = await modelsResponse.json() as { data?: unknown; models?: unknown }
         if (!Array.isArray(payload?.data)) {
           logger.warn(`Model discovery returned invalid payload for provider "${provider.id}": expected array in "data" property`, {
             provider: provider.id,
@@ -180,12 +181,10 @@ export async function discoverInventory(
         }
         rawModels = payload.data
         enricher = resolvedEnricher
-      }
-
-      if (!cached) {
         await prepareModelEnricher(
           enricher,
           rawModels.filter(isDiscoveredRawModel).map((model) => model.id),
+          { discoveryPayload: payload },
         )
       }
 
