@@ -45,6 +45,35 @@ function resolveContextLength(...declarations: unknown[]): number | undefined {
   return declared.length > 0 ? Math.min(...declared) : undefined
 }
 
+/**
+ * Builds reasoning-effort variants from a llama-swap `metadata.reasoning`
+ * block (passed through under `meta.llamaswap.reasoning`).
+ *
+ * A present `supported: false` disables reasoning and suppresses variants.
+ * Otherwise the advertised `efforts` list becomes one variant per level.
+ * llama-swap efforts are a config-defined whitelist, so they are preserved
+ * verbatim (mirroring the gproxy enricher) instead of being filtered
+ * against the shared effort set. An explicitly empty list blocks defaults.
+ */
+function reasoningVariants(value: unknown): {
+  reasoning?: boolean
+  variants?: Record<string, { reasoningEffort: string }>
+} | undefined {
+  const reasoning = getRecord(value)
+  if (!reasoning) return undefined
+
+  if (reasoning.supported === false) return { reasoning: false }
+
+  const support = reasoning.supported === true ? { reasoning: true } : undefined
+  if (!Array.isArray(reasoning.efforts)) return support
+  if (!reasoning.efforts.length) return { ...support, variants: {} }
+  const levels = reasoning.efforts.filter((level): level is string => typeof level === 'string' && !!level.trim())
+  return levels.length ? {
+    reasoning: true,
+    variants: Object.fromEntries(levels.map(level => [level, { reasoningEffort: level }])),
+  } : support
+}
+
 export function createLlamaSwapEnricher(_data: unknown): ModelEnricher {
   return {
     enrich(model) {
@@ -81,6 +110,9 @@ export function createLlamaSwapEnricher(_data: unknown): ModelEnricher {
       if (capabilities?.function_calling === true || supportedParameters.includes('tools')) {
         result.toolCall = true
       }
+
+      const reasoning = reasoningVariants(llamaSwapMetadata?.reasoning)
+      if (reasoning) Object.assign(result, reasoning)
       return result
     },
   }
