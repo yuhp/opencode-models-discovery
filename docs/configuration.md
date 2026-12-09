@@ -14,7 +14,7 @@ OpenCode v2 uses `plugins` and `providers`. The plugin can be declared directly 
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.0"
+    "opencode-models-discovery@2.4.1"
   ],
   "providers": {
     "my-provider": {
@@ -879,7 +879,7 @@ For providers with custom metadata paths or non-standard behavior:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.0"
+    "opencode-models-discovery@2.4.1"
   ],
   "providers": {
     "lmstudio": {
@@ -928,7 +928,7 @@ In this example:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.0"
+    "opencode-models-discovery@2.4.1"
   ],
   "providers": {
     "ollama": {
