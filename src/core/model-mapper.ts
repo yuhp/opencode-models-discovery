@@ -9,7 +9,7 @@ export interface DiscoveredV1Model {
     readonly input?: readonly string[]
     readonly output?: readonly string[]
   }
-  readonly limit?: ModelLimitDraft
+  readonly limit?: ModelLimitDraft & { readonly context: number }
   readonly reasoning?: boolean
   readonly attachment?: boolean
   readonly tool_call?: boolean
@@ -44,13 +44,14 @@ export interface DiscoveredV2ModelProjection {
 
 /** Projects a shared discovery draft into the V1 provider model shape. */
 export function mapToV1Model(draft: DiscoveredModelDraft): DiscoveredV1Model {
+  const context = draft.limit?.context
   return {
     id: draft.id,
     name: draft.name,
     ...(draft.organizationOwner ? { organizationOwner: draft.organizationOwner } : {}),
     ...(draft.modalities ? { modalities: draft.modalities } : {}),
     ...(draft.capabilities ? { capabilities: draft.capabilities } : {}),
-    ...(draft.limit ? { limit: draft.limit } : {}),
+    ...(context !== undefined ? { limit: { ...draft.limit, context } } : {}),
     ...(draft.reasoning !== undefined ? { reasoning: draft.reasoning } : {}),
     ...(draft.attachment !== undefined ? { attachment: draft.attachment } : {}),
     ...(draft.toolCall !== undefined ? { tool_call: draft.toolCall } : {}),
