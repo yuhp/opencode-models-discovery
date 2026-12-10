@@ -6,7 +6,7 @@ import { discoverModelDrafts } from "../core/discovery-pipeline.js"
 import { isDiscoveredRawModel } from "../core/model-types.js"
 import { prepareModelEnricher, type ModelEnrichmentResult, type ModelEnricher, type ModelEnricherLogger } from "../core/model-enrichment.js"
 import { createDiscoveryCacheEntry, discoveryCacheKey, readDiscoveryCache, serializeModelInfoAliases, writeDiscoveryCache, type DiscoveryCacheBackend, type DiscoveryCacheEntry } from "../core/discovery-cache.js"
-import { resolveModelInfoEnricher } from "../core/enricher-resolver.js"
+import { resolveCachedModelInfoEnricher, resolveModelInfoEnricher } from "../core/enricher-resolver.js"
 import { ModelInfoFormat } from "../types/plugin-config.js"
 import { createModelsDevReader } from "../utils/models-dev-fetcher.js"
 
@@ -46,14 +46,6 @@ export interface ProviderDiscoveryFailure {
 export interface CatalogProvider extends ConfiguredProvider {
   /** Ephemeral request credential resolved by the plugin refresh orchestration. */
   readonly apiKey?: string
-}
-
-function cachedEnricher(enrichments: Record<string, ModelEnrichmentResult>): ModelEnricher {
-  return {
-    enrich(model) {
-      return enrichments[model.id] ?? {}
-    },
-  }
 }
 
 export async function discoverInventory(
@@ -116,7 +108,7 @@ export async function discoverInventory(
       let enricher: ModelEnricher | undefined
       if (cached) {
         rawModels = cached.rawModels
-        enricher = cachedEnricher(cached.enrichments)
+        enricher = resolveCachedModelInfoEnricher(config.modelInfoFormat, cached.enrichments)
       } else {
         const modelInfoLogger: ModelEnricherLogger = {
           warn: (message, context) => logger.warn(message, context),
