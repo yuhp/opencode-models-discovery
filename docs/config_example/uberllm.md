@@ -12,7 +12,7 @@ This project is not affiliated with, endorsed by, or sponsored by [UberLLM](http
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.1"
+    "opencode-models-discovery@2.4.2"
   ],
   "providers": {
     "uberllm": {
