@@ -43,10 +43,14 @@ function mergeLimits(declared: ModelLimitDraft, row?: Record<string, unknown>): 
   }
 }
 
+function isUltraTargetEffort(effort: string): boolean {
+  return effort !== 'ultra' && effort !== 'persistent'
+}
+
 function resolveUltraEffort(efforts: readonly string[], override: unknown): string {
-  if (typeof override === 'string' && override !== 'ultra' && efforts.includes(override)) return override
+  if (typeof override === 'string' && isUltraTargetEffort(override) && efforts.includes(override)) return override
   if (efforts.includes('max')) return 'max'
-  return efforts.filter((effort) => effort !== 'ultra').at(-1) ?? 'medium'
+  return efforts.filter(isUltraTargetEffort).at(-1) ?? 'medium'
 }
 
 function reasoningMetadata(row?: Record<string, unknown>): Pick<ModelEnrichmentResult, 'reasoning' | 'variants'> {

@@ -157,4 +157,27 @@ describe("V2 CLIProxyAPI model info", () => {
     expect(fetcher).toHaveBeenCalledExactlyOnceWith("https://cpa.example" + listPath, expect.anything())
     expect(publicCatalog).not.toHaveBeenCalled()
   })
+
+  it.each([
+    [["low", "high", "xhigh", "ultra", "persistent"], undefined, "xhigh"],
+    [["low", "high", "ultra", "persistent"], "persistent", "high"],
+    [["ultra", "persistent"], undefined, "medium"],
+  ] as const)("never resolves ultra to persistent/disabled (%j, override=%s)", async (levels, override, expectedUltra) => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => Response.json({})))
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(async () => Response.json({ data: [{ id: "m" }] }))
+      .mockImplementationOnce(async () => Response.json({
+        models: [{
+          slug: "m",
+          ...(override ? { multi_agent_reasoning_effort: override } : {}),
+          supported_reasoning_levels: levels.map(effort => ({ effort })),
+        }],
+      }))
+
+    const inventory = await discoverInventory([provider], discovery("cliproxyapi", catalogPath), fetcher)
+    const variants = inventory.get(provider.id)?.get("m")?.variants
+
+    expect(variants?.find(v => v.id === "ultra")?.settings).toEqual({ reasoningEffort: expectedUltra })
+    expect(variants?.find(v => v.id === "persistent")?.settings).toEqual({ reasoningEffort: "disabled" })
+  })
 })
