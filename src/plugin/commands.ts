@@ -120,8 +120,9 @@ Supported plugin options under provider.<id>.options.modelsDiscovery:
 - models.excludeBy: deny-list for top-level raw fields returned in the provider's /v1/models response; each rule uses exactly one of equals or match
 - smartModelName: use friendlier display names for discovered models
 - modelInfoFormat="models.dev": enrich from the public models.dev index; modelInfoEndpoint optionally overrides the complete models.json URL
-- modelInfoAliases: map provider model ids to models.dev catalog keys when the endpoint exposes renamed or plan-specific aliases (for example {"k3.1-pro": "moonshotai/kimi-k3.1-pro"}); applies to "models.dev" and "aiproxy" only
+- modelInfoAliases: map provider model ids to models.dev catalog keys when the endpoint exposes renamed or plan-specific aliases (for example {"k3.1-pro": "moonshotai/kimi-k3.1-pro"}); applies to "models.dev", "aiproxy", and "cliproxyapi"
 - modelInfoFormat="bifrost": read Bifrost's documented inline /v1/models limits, modalities, and base pricing without another request
+- modelInfoFormat="cliproxyapi": opt in to CLIProxyAPI's Codex catalog with a same-origin modelInfoEndpoint such as /v1/models?client_version=0.171.0; uses models.dev for fallback metadata
 - modelInfoFormat="gproxy": read GPROXY's inline /v1/models limits, modalities, tool parameters, and reasoning levels; optionally set modelInfoEndpoint for a single-request catalog supplement
 - modelInfoFormat="litellm": enrich from a LiteLLM-compatible /v1/model/info endpoint; modelInfoEndpoint optionally overrides the path
 - modelInfoFormat="litellm-inline": combine LiteLLM /v1/models inline mode and token limits with /v1/model/info capabilities and modalities; modelInfoEndpoint optionally overrides /v1/model/info
@@ -155,6 +156,7 @@ Recommended defaults:
 - add modelInfoAliases only for ids the catalog publishes under a different name (renamed or plan-specific aliases); an alias replaces the lookup, so an aliased key missing from the catalog leaves that model unenriched
 - use modelInfoFormat="aiproxy" only when the provider's model-list entries use AIProxy's inline limits and pricing fields; it also composes models.dev and reads reasoning variants only from an explicit capabilities.effort_tiers list
 - use modelInfoFormat="bifrost" only for Bifrost /v1/models responses; it is an explicit inline-metadata format and does not make another request
+- use modelInfoFormat="cliproxyapi" for CLIProxyAPI; keep endpoint unversioned and set client_version on modelInfoEndpoint only
 - use modelInfoFormat="gproxy" for GPROXY or Codex-channel providers; reads inline /v1/models metadata by default and optionally supplements missing fields when modelInfoEndpoint is configured
 - use modelInfoFormat="litellm" for LiteLLM-compatible /v1/model/info; set modelInfoEndpoint only when the provider uses another path
 - use modelInfoFormat="litellm-inline" when LiteLLM /v1/models exposes inline limits/mode while /v1/model/info holds vision/reasoning/tool capabilities; set modelInfoEndpoint only when the provider uses another path
