@@ -30,7 +30,7 @@ export interface ModelEnricherDeferredContext {
   readonly baseURL: string
   readonly apiKey?: string
   readonly endpoint?: string
-  readonly timeoutMs?: number
+  readonly timeoutMs: number
   readonly fetcher?: typeof fetch
   readonly logger?: ModelEnricherLogger
 }

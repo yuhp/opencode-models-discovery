@@ -110,9 +110,10 @@ export async function readDiscoveryCache(
   key: string,
   identity: DiscoveryCacheIdentity,
   ttlSeconds: number,
+  staleTtlSeconds = ttlSeconds,
 ): Promise<DiscoveryCacheEntry | undefined> {
   try {
-    return parseDiscoveryCacheEntry(await backend.get(key), identity, ttlSeconds)
+    return parseDiscoveryCacheEntry(await backend.get(key), identity, Math.max(ttlSeconds, staleTtlSeconds))
   } catch {
     return undefined
   }

@@ -41,7 +41,7 @@ type ProviderContext = Pick<Plugin.Context, "provider">
 
 export interface ProviderController {
   readonly transform: (editor: Parameters<Plugin.Context["provider"]["transform"]>[0] extends (editor: infer Draft) => void ? Draft : never) => void
-  readonly replaceInventory: (next: Inventory) => Promise<void>
+  readonly replaceInventory: (next: Inventory, provisional?: ReadonlySet<string>) => Promise<void>
   readonly status: () => { providers: number; models: number }
   readonly getInventory: () => Inventory
 }
@@ -56,6 +56,7 @@ export function createProviderController(
   integrationID: (providerID: string) => string,
 ): ProviderController {
   let inventory: Inventory = new Map()
+  let provisional: ReadonlySet<string> = new Set()
 
   const transform: ProviderController["transform"] = (editor) => {
     for (const provider of configured) {
@@ -106,7 +107,7 @@ export function createProviderController(
       // An empty inventory is what a failed first request looks like, so it must never prune.
       // Match on either key: a source model can alias a listed upstream model under its own id.
       const listed = new Set([...models.values()].flatMap((model) => [model.id, model.modelID]))
-      const existing = provider.pruneMissing && models.size > 0
+      const existing = provider.pruneMissing && !provisional.has(providerID) && models.size > 0
         ? sourceModels.filter((model) => listed.has(String(model.id)) || listed.has(String((model as { modelID?: unknown }).modelID)))
         : sourceModels
       const existingIDs = new Set(existing.map((model) => String(model.id)))
@@ -122,8 +123,9 @@ export function createProviderController(
 
   return {
     transform,
-    async replaceInventory(next) {
+    async replaceInventory(next, provisionalProviders) {
       inventory = copyInventory(next)
+      provisional = new Set(provisionalProviders)
       await ctx.provider.reload()
     },
     status() {

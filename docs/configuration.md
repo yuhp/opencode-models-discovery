@@ -30,7 +30,8 @@ OpenCode v2 uses `plugins` and `providers`. The plugin can be declared directly 
           "smartModelName": true,
           "cache": {
             "enabled": true,
-            "ttlSeconds": 86400 // Cache for 24 hours
+            "ttlSeconds": 3600,
+            "staleTtlSeconds": 86400
           },
           "models": {
             "includeBy": [{ "field": "id", "match": "^gpt-" }]
@@ -55,7 +56,11 @@ OpenCode v2 providers do not require a hardcoded `apiKey` in `opencode.json`. Yo
 
 Optionally, you can set `providers.<id>.settings.integrationID` if you want a provider to reuse credentials from a differently named integration. See [Connect and Auth Documentation](connect-and-auth.md) for full details.
 
-The V2 adapter does not use the V1 persisted disk-cache format or V1 XDG auth-store fallback. V2 caching is disabled by default. When `modelsDiscovery.cache.enabled` is `true`, V2 stores the raw model-list response and enrichment results through the host-provided `ctx.storage` API. `ttlSeconds` defaults to `86400` seconds (24 hours). The `models_discovery_status` tool accepts `rawCache: true` to include cached raw models and enrichments in its report. The V2 adapter also provides the native TUI commands `/models-discovery-refresh` and `/models-discovery-console`, plus the `models_discovery_refresh` and `models_discovery_status` agent tools. `/models-discovery-console` opens a unified console for browsing Providers → models → structured model metadata and for inspecting or clearing caches. Use `/models-discovery-console status --provider hyy` to filter the browser to one Provider. Per-model overrides use the `overrides:<providerID>:<modelID>` storage namespace and are independent from discovery cache clearing. After rebuilding a local plugin, restart the OpenCode v2 background service with `opencode service restart`.
+The V2 adapter does not use the V1 persisted disk-cache format or V1 XDG auth-store fallback. V2 caching is disabled by default. When `modelsDiscovery.cache.enabled` is `true`, V2 stores the raw model-list response and enrichment results through the host-provided `ctx.storage` API. The `models_discovery_status` tool accepts `rawCache: true` to include cached raw models and enrichments in its report. The V2 adapter also provides the native TUI commands `/models-discovery-refresh` and `/models-discovery-console`, plus the `models_discovery_refresh` and `models_discovery_status` agent tools. `/models-discovery-console` opens a unified console for browsing Providers → models → structured model metadata and for inspecting or clearing caches. Use `/models-discovery-console status --provider hyy` to filter the browser to one Provider. Per-model overrides use the `overrides:<providerID>:<modelID>` storage namespace and are independent from discovery cache clearing. After rebuilding a local plugin, restart the OpenCode v2 background service with `opencode service restart`.
+
+At startup, `cache.ttlSeconds` defaults to `3600` seconds (1 hour). A fresh entry is used without making a provider request. An expired entry younger than `cache.staleTtlSeconds` is used immediately while discovery refreshes it in the background. The stale limit defaults to `86400` seconds (24 hours total since the last successful fetch). Set `staleTtlSeconds: 0` to disable reuse of expired entries. A value at or below `ttlSeconds` also leaves no stale window, including an explicit `ttlSeconds: 86400` with the default stale limit.
+
+If no usable entry exists, discovery waits for up to `modelsDiscovery.timeoutMs` (5000 ms by default). If that time elapses, discovery initially contributes no models for that provider and continues the same request in the background. A successful response updates the current session and, if enabled, the cache. Discovery cancels startup requests still pending after twice `timeoutMs` from the start of the operation. Providers are queried in parallel. Manual and configuration-triggered refreshes continue to wait for discovery to finish.
 
 ### Hot-reloading and Deleting Settings in OpenCode v2
 

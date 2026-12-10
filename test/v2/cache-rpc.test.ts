@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import plugin from "../../src/v2/index.js"
-import { discoveryCacheKey } from "../../src/core/discovery-cache.js"
+import { createDiscoveryCacheEntry, discoveryCacheKey } from "../../src/core/discovery-cache.js"
 import { DiscoveryRpcDefinition, type RpcCacheClearOutput, type RpcCacheInspectOutput, type RpcStatusOutput, type RpcOverrideListOutput } from "../../src/v2/rpc.js"
 
 describe("V2 Cache Operations RPC", () => {
@@ -79,6 +79,159 @@ describe("V2 Cache Operations RPC", () => {
 
     return { ctx, storageStore, rpcHandlers }
   }
+
+  describe("startup discovery", () => {
+    function setupStartup(ageSeconds?: number) {
+      const baseURL = "http://127.0.0.1:1234/v1"
+      const { ctx, storageStore, rpcHandlers } = createTestSetup([{
+        id: "local",
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL, modelsDiscovery: { enabled: true, timeoutMs: 1000, cache: { enabled: true } } },
+      }])
+      const key = discoveryCacheKey("opencode.models-discovery.v2", "local")
+      const entry = ageSeconds === undefined ? undefined : createDiscoveryCacheEntry({
+        providerID: "local", baseURL, endpoint: "/v1/models",
+      }, [{ id: "cached" }], {}, new Date(Date.now() - ageSeconds * 1000).toISOString())
+      if (entry) storageStore.set(key, entry)
+      let respond!: (response: Response) => void
+      const response = new Promise<Response>((resolve) => { respond = resolve })
+      const fetcher = vi.spyOn(globalThis, "fetch").mockReturnValue(response)
+      return {
+        ctx, storageStore, rpcHandlers, key, entry, fetcher,
+        finish: (id = "live") => respond({ ok: true, json: async () => ({ data: [{ id }] }) } as Response),
+        async models() {
+          const status = await rpcHandlers.status!({ providerID: "local", details: true }) as RpcStatusOutput
+          return status.providers[0]?.models?.map((model) => model.id)
+        },
+      }
+    }
+
+    it("uses fresh cache before the one-hour boundary without fetching", async () => {
+      const setup = setupStartup(3599)
+      const stop = await plugin.setup(setup.ctx as never)
+      try {
+        expect(await setup.models()).toEqual(["cached"])
+        expect(setup.fetcher).not.toHaveBeenCalled()
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
+    it("publishes stale cache at the one-hour boundary, then replaces it after the same fetch completes", async () => {
+      const setup = setupStartup(3600)
+      const stop = await plugin.setup(setup.ctx as never)
+      try {
+        expect(await setup.models()).toEqual(["cached"])
+        expect(setup.storageStore.get(setup.key)).toBe(setup.entry)
+        setup.finish()
+        await vi.waitFor(async () => expect(await setup.models()).toEqual(["live"]))
+        expect(setup.fetcher).toHaveBeenCalledTimes(1)
+        expect(setup.storageStore.get(setup.key)).toMatchObject({ rawModels: [{ id: "live" }] })
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
+    it.each([undefined, 86400])("waits only for timeoutMs when cache age is %s", async (age) => {
+      vi.useFakeTimers()
+      const setup = setupStartup(age)
+      const startup = plugin.setup(setup.ctx as never)
+      try {
+        await vi.advanceTimersByTimeAsync(999)
+        expect(setup.ctx.provider.reload).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(await setup.models()).toEqual([])
+        expect(setup.fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(false)
+        setup.finish()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(await setup.models()).toEqual(["live"])
+        expect(setup.fetcher).toHaveBeenCalledTimes(1)
+      } finally {
+        await vi.advanceTimersByTimeAsync(2000)
+        const stop = await startup
+        stop()
+        setup.fetcher.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it.each(["clear", "hard deadline"])("does not publish or persist a response after %s", async (action) => {
+      vi.useFakeTimers()
+      const setup = setupStartup()
+      const startup = plugin.setup(setup.ctx as never)
+      try {
+        await vi.advanceTimersByTimeAsync(1000)
+        if (action === "clear") await setup.rpcHandlers.cacheClear!({ providerID: "local" })
+        else await vi.advanceTimersByTimeAsync(1000)
+        expect(setup.fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+        setup.finish()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(await setup.models()).toEqual([])
+        expect(setup.storageStore.has(setup.key)).toBe(false)
+      } finally {
+        await vi.advanceTimersByTimeAsync(2000)
+        const stop = await startup
+        stop()
+        setup.fetcher.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it("does not let a delayed startup result replace a forced refresh", async () => {
+      const setup = setupStartup(3600)
+      const stop = await plugin.setup(setup.ctx as never)
+      try {
+        setup.fetcher.mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ id: "forced" }] }) } as Response)
+        await setup.rpcHandlers.refresh!({ force: true })
+        expect(setup.fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+        setup.finish()
+        expect(await setup.models()).toEqual(["forced"])
+        expect(setup.storageStore.get(setup.key)).toMatchObject({ rawModels: [{ id: "forced" }] })
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+  })
+
+  describe("parallel startup", () => {
+    it("merges consecutive late results without replacing another provider's models", async () => {
+      vi.useFakeTimers()
+      const { ctx, rpcHandlers, storageStore } = createTestSetup(["a", "b"].map((id) => ({
+        id,
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: `https://${id}.example/v1`, modelsDiscovery: { enabled: true, timeoutMs: 1000 } },
+      })))
+      const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+        const id = new URL(String(url)).hostname[0]
+        await new Promise((resolve) => setTimeout(resolve, id === "a" ? 1200 : 1400))
+        return { ok: true, json: async () => ({ data: [{ id: `${id}-model` }] }) } as Response
+      })
+      const startup = plugin.setup(ctx as never)
+      const models = async () => {
+        const status = await rpcHandlers.status!({ details: true }) as RpcStatusOutput
+        return status.providers.flatMap((provider) => provider.models?.map((model) => model.id) ?? [])
+      }
+      try {
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(await models()).toEqual([])
+        expect(fetcher).toHaveBeenCalledTimes(2)
+        await vi.advanceTimersByTimeAsync(200)
+        expect(await models()).toEqual(["a-model"])
+        await vi.advanceTimersByTimeAsync(200)
+        expect(await models()).toEqual(["a-model", "b-model"])
+        expect(storageStore.size).toBe(0)
+      } finally {
+        await vi.advanceTimersByTimeAsync(2000)
+        const stop = await startup
+        stop()
+        fetcher.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+  })
 
   describe("cacheInspect", () => {
     it("reports fresh cache with model count and TTL", async () => {
