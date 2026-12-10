@@ -41,6 +41,26 @@ describe('Bifrost model info enricher', () => {
     expect(result).toEqual({ modalities: { input: ['text'] } })
   })
 
+  it.each([
+    { context: 32_768, maxContext: undefined, expected: 32_768 },
+    { context: undefined, maxContext: 32_768, expected: 32_768 },
+    { context: 131_072, maxContext: 32_768, expected: 32_768 },
+    { context: 32_768, maxContext: 131_072, expected: 32_768 },
+    { context: 0, maxContext: 32_768, expected: 32_768 },
+    { context: 32_768, maxContext: null, expected: 32_768 },
+    { context: undefined, maxContext: undefined, expected: undefined },
+    { context: -1, maxContext: '32768', expected: undefined },
+    { context: Infinity, maxContext: NaN, expected: undefined },
+  ])('resolves context from $context and $maxContext', ({ context, maxContext, expected }) => {
+    const result = createBifrostEnricher(null).enrich({
+      id: 'gpt-oss-20b',
+      context_length: context,
+      max_context_length: maxContext,
+    }, { filterNonChat: true })
+
+    expect(result.limit).toEqual(expected === undefined ? undefined : { context: expected })
+  })
+
   it('preserves a reported zero price', () => {
     const result = createBifrostEnricher(null).enrich({
       id: 'local/free-model',
