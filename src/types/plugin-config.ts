@@ -31,6 +31,7 @@ export type CompiledModelFieldFilter = ModelFieldEqualsFilter | (Omit<ModelField
 
 export enum ModelInfoFormat {
   Bifrost = 'bifrost',
+  CLIProxyAPI = 'cliproxyapi',
   LiteLLM = 'litellm',
   ModelsDev = 'models.dev',
   AIProxy = 'aiproxy',

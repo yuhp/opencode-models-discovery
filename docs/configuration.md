@@ -119,8 +119,8 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.endpoint` | `string` | Provider-specific models endpoint as an origin-relative path beginning with `/`. Defaults to `/v1/models` |
 | `provider.<name>.options.modelsDiscovery.timeoutMs` | positive finite `number` | Per-request timeout for the provider's models and provider-specific metadata endpoints. Defaults to `3000` |
 | `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL |
-| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
-| `provider.<name>.options.modelsDiscovery.modelInfoAliases` | `Record<string, string>` | Maps a discovered model id to the models.dev catalog key that describes it, for `"models.dev"` and `"aiproxy"`. Use when a provider exposes renamed or plan-specific ids. Keys and values must be non-empty strings; invalid entries are rejected by the v1 hook validator and ignored by the v2 parser |
+| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
+| `provider.<name>.options.modelsDiscovery.modelInfoAliases` | `Record<string, string>` | Maps a discovered model id to the models.dev catalog key that describes it, for `"models.dev"`, `"aiproxy"`, and `"cliproxyapi"`. Use when a provider exposes renamed or plan-specific ids. Keys and values must be non-empty strings; invalid entries are rejected by the v1 hook validator and ignored by the v2 parser |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
 | `provider.<name>.options.modelsDiscovery.pruneMissing` | `boolean` | OpenCode v2 only. Remove models from the provider's catalog when the provider's models endpoint doesn't list them by `id` or `modelID`, including ones excluded by the filters below. The plugin can't tell config-declared models from built-in ones, so any model it sees is pruned the same way; on OpenCode 2.2.5, models declared in `provider.<name>.models` were applied after the plugin and stayed. A failed refresh reuses the last successful list, and nothing is removed until one succeeds. Defaults to `false` |
 | `provider.<name>.options.modelsDiscovery.models.includeRegex` | `string[]` | Shortcut regex allow-list for discovered model ids only |
@@ -359,12 +359,13 @@ Community provider examples live in [`docs/config_example/`](config_example/).
 
 The generic OpenAI-compatible `/v1/models` endpoint only guarantees a small model list shape. Extra metadata such as context limits, tool calling, reasoning, image input, or structured output is provider-specific, so metadata enrichment is opt-in.
 
-The plugin currently supports thirteen model info formats:
+The plugin currently supports the following model info formats:
 
 | Format | Source | Requires `modelInfoEndpoint` | Notes |
 |--------|--------|------------------------------|-------|
 | `"aiproxy"` | AIProxy's discovered `/models` entries plus models.dev | No | Maps inline AIProxy limits, pricing, and declared effort tiers; models.dev supplies general metadata |
 | `"bifrost"` | Fields in Bifrost's `/v1/models` response | No | Reads Bifrost inline limits, modalities, and base pricing when present |
+| `"cliproxyapi"` | CLIProxyAPI's Codex catalog and models.dev | For the Codex catalog | Uses the normal model list for discovery. Reads declared limits and efforts from exact catalog matches and uses models.dev for fallback metadata |
 | `"gproxy"` | Fields in GPROXY's `/v1/models` response and optional catalog endpoint | No | Reads inline limits, modalities, tool parameters, and reasoning levels; optionally supplements missing fields via a single `modelInfoEndpoint` request |
 | `"litellm"` | Provider-specific model info endpoint | No | Uses `/v1/model/info` by default; set `modelInfoEndpoint` to override it |
 | `"litellm-inline"` | LiteLLM's `/v1/model/info` plus the inline `/v1/models` fields | No | Uses `/v1/model/info` by default; adds modalities and capability flags from the model-info entry while inline `mode` and `max_input_tokens`/`max_output_tokens` take precedence |
@@ -545,6 +546,35 @@ For each discovered model, the plugin maps Bifrost's reported `context_length`, 
 When Bifrost reports reasoning metadata with `reasoning.supported_efforts`, the plugin maps recognized efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`) to OpenCode reasoning variants and marks the model as reasoning-capable. Other pricing fields, scoped pricing overrides, and tiered pricing are not represented by this format.
 
 When `smartModelName: true` is set for the provider, Bifrost's `normalized_name` is used when it is available. Missing or malformed fields are left unset. The normal unpaginated Bifrost `/v1/models` request returns the complete aggregated list; avoid configuring a `page_size` unless you intentionally want a paged subset.
+
+### CLIProxyAPI Model Info
+
+Set `modelInfoFormat: "cliproxyapi"` for a CLIProxyAPI provider. The ordinary `/v1/models` response still determines which models are discovered. Set a same-origin `modelInfoEndpoint` with an explicit Codex `client_version` to request the supplemental catalog. Keep the regular discovery `endpoint` unversioned.
+
+```jsonc
+{
+  "providers": {
+    "cliproxyapi": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8317/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "cliproxyapi",
+          "modelInfoEndpoint": "/v1/models?client_version=0.171.0"
+        }
+      }
+    }
+  }
+}
+```
+
+The example selects a [Codex client version](https://github.com/openai/codex/releases/tag/rust-v0.171.0) that supports the extended effort levels. CLIProxyAPI can return different levels based on this version. The catalog request uses the provider's authorization and does not follow redirects.
+
+- A catalog row supplements a discovered model only when its `slug` exactly matches the model id and is unique in the catalog. Catalog-only models are ignored.
+- `context_window` (or `max_context_window` when absent or invalid) supplies context; `max_tokens` supplies the output limit. The normal model list and models.dev supply fallback limits. The existing V2 defaults apply when no source reports a field.
+- An advertised `supported_reasoning_levels` list supplies reasoning choices. An empty list suppresses generated choices. The `ultra` variant uses the catalog's corresponding wire effort; it does not enable Codex's multi-agent mode.
+- If the catalog is not configured or is unavailable, enrichment continues from the regular model list and models.dev. `modelInfoAliases` affects only the models.dev lookup. The models.dev request does not use the provider key.
 
 ### GPROXY Model Info
 
