@@ -118,7 +118,7 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.enabled` | `boolean` | Force enable or disable discovery for a single provider |
 | `provider.<name>.options.modelsDiscovery.endpoint` | `string` | Provider-specific models endpoint as an origin-relative path beginning with `/`. Defaults to `/v1/models` |
 | `provider.<name>.options.modelsDiscovery.timeoutMs` | positive finite `number` | Per-request timeout for the provider's models and provider-specific metadata endpoints. Defaults to `3000` |
-| `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL |
+| `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL. For `"cliproxyapi"`, set a same-origin endpoint with `client_version` to fetch the [Codex catalog](#cliproxyapi-model-info) |
 | `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
 | `provider.<name>.options.modelsDiscovery.modelInfoAliases` | `Record<string, string>` | Maps a discovered model id to the models.dev catalog key that describes it, for `"models.dev"`, `"aiproxy"`, and `"cliproxyapi"`. Use when a provider exposes renamed or plan-specific ids. Keys and values must be non-empty strings; invalid entries are rejected by the v1 hook validator and ignored by the v2 parser |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
@@ -878,9 +878,9 @@ Some endpoints expose models under ids the catalog does not use. Kimi Code, for 
 
 Alias rules:
 
-- Aliases apply to `"models.dev"` and to `"aiproxy"` (which composes models.dev metadata); provider-specific formats ignore them.
+- Aliases apply to models.dev lookups in `"models.dev"`, `"aiproxy"`, and `"cliproxyapi"`. They do not change how CLIProxyAPI Codex catalog slugs are matched.
 - Keys match the discovered id exactly, then the id with any `:tag` suffix removed (Ollama-style tags).
-- An alias replaces the lookup. If the aliased key is not in the catalog, the model stays unenriched; the plugin does not fall back to matching the original id, which could silently select a different model. Limits advertised inline by the provider still take precedence.
+- An alias replaces the models.dev lookup. If the aliased key has no match, the plugin does not retry with the original id, which could silently select a different model. Metadata from the provider is still used when available.
 - On OpenCode v2, changing the alias map invalidates cached enrichments for that provider on the next refresh.
 
 For providers with custom metadata paths or non-standard behavior:
