@@ -18,7 +18,9 @@ export function formatModelName(model: { readonly id: string }): string {
   
   // Extract parts from model ID
   const parts = id.split('/')
-  const modelPart = parts.length > 1 ? parts[1] : parts[0]
+  // The model name is the last path segment; gateway ids such as
+  // "openrouter/moonshotai/kimi-k2.6" or "accounts/fireworks/models/llama-v3p1" nest it deeper.
+  const modelPart = parts[parts.length - 1]
   
   // Common acronyms that should be uppercase
   const acronyms = new Set(['gpt', 'oss', 'api', 'gguf', 'ggml', 'nomic', 'vl', 'it', 'mlx'])
