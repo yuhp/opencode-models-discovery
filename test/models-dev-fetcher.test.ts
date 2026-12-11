@@ -223,4 +223,16 @@ describe('models.dev model info aliases', () => {
     expect(resolveModelInfoAlias('kimi-k3.1-pro', { 'kimi-k3.1-pro': '' })).toBeUndefined()
     expect(resolveModelInfoAlias('kimi-k3.1-pro', undefined)).toBeUndefined()
   })
+
+  it('strips :tag suffixes that contain dots before matching', () => {
+    const cache = modelsDevTestUtils.parseModelsDevData({
+      'deepseek/deepseek-r1': { name: 'DeepSeek R1' },
+      'qwen/qwen2.5-coder': { name: 'Qwen2.5 Coder' },
+    })
+
+    expect(lookupModelsDevData('deepseek-r1:1.5b', cache)?.id).toBe('deepseek/deepseek-r1')
+    expect(lookupModelsDevData('qwen2.5-coder:7b-instruct-v0.3-q4_0', cache)?.id).toBe('qwen/qwen2.5-coder')
+    expect(lookupModelsDevData('deepseek-r1:latest', cache)?.id).toBe('deepseek/deepseek-r1')
+    expect(resolveModelInfoAlias('qwen2.5-coder:1.5b', { 'qwen2.5-coder': 'qwen/qwen2.5-coder' })).toBe('qwen/qwen2.5-coder')
+  })
 })
