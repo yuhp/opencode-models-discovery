@@ -12,6 +12,7 @@ For local inference engines, self-hosted gateways, and metadata enrichment forma
 
 - **AIProxy**: [AIProxy Metadata](../configuration.md#aiproxy-metadata) (`modelInfoFormat: "aiproxy"`)
 - **Bifrost**: [Bifrost Model Info](../configuration.md#bifrost-model-info) (`modelInfoFormat: "bifrost"`)
+- **CLIProxyAPI**: [CLIProxyAPI Model Info](../configuration.md#cliproxyapi-model-info) (`modelInfoFormat: "cliproxyapi"`)
 - **GPROXY**: [GPROXY Model Info](../configuration.md#gproxy-model-info) (`modelInfoFormat: "gproxy"`)
 - **LiteLLM**: [LiteLLM Model Info](../configuration.md#litellm-model-info) (`modelInfoFormat: "litellm"`)
 - **LiteLLM inline**: [LiteLLM Inline Model Info](../configuration.md#litellm-inline-model-info) (`modelInfoFormat: "litellm-inline"`)
