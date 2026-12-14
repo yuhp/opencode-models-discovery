@@ -21,6 +21,8 @@ export interface ModelsDevModel {
 
 export const DEFAULT_MODELS_DEV_URL = 'https://models.dev/models.json'
 const PROVIDER_CATALOG_URL = 'https://models.dev/api.json'
+// Trailing `:tag` (Ollama `:latest`, `:1.5b`, `:7b-instruct-v0.3-q4_0`, gateway `:free`).
+const MODEL_TAG_SUFFIX = /:[a-zA-Z0-9_.-]+$/
 const PREFIX_MATCH_MIN_SCORE = 70
 const PREFIX_MATCH_MIN_SHARED_PARTS = 2
 
@@ -188,7 +190,7 @@ export function resolveModelInfoAlias(
   if (!aliases) return undefined
   const direct = Object.prototype.hasOwnProperty.call(aliases, modelId) ? aliases[modelId] : undefined
   if (typeof direct === 'string' && direct.length > 0) return direct
-  const stripped = modelId.replace(/:[a-zA-Z0-9_-]+$/g, '')
+  const stripped = modelId.replace(MODEL_TAG_SUFFIX, '')
   if (stripped !== modelId && Object.prototype.hasOwnProperty.call(aliases, stripped)) {
     const tagged = aliases[stripped]
     if (typeof tagged === 'string' && tagged.length > 0) return tagged
@@ -205,7 +207,7 @@ export function lookupModelsDevData(
   // the catalog the model stays unenriched rather than falling back to matching
   // the original id, which could silently pick a different model.
   const lookupId = resolveModelInfoAlias(modelId, aliases) ?? modelId
-  let cleanId = lookupId.replace(/:[a-zA-Z0-9_-]+$/g, '')
+  let cleanId = lookupId.replace(MODEL_TAG_SUFFIX, '')
   const parts = cleanId.split('/')
   if (parts.length > 2) {
     cleanId = parts.slice(-2).join('/')
