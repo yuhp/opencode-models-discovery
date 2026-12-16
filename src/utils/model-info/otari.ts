@@ -32,11 +32,21 @@ function tokenCost(value: unknown) {
 export function createOtariEnricher(): ModelEnricher {
   return {
     enrich(model, { filterNonChat }) {
+      // The OpenAI-compatible provider cannot call encrypted relay endpoints.
+      if (model.private_only === true) return { skip: true }
       if (filterNonChat && typeof model.type === 'string' && model.type && model.type !== 'chat') {
         return { skip: true }
       }
 
       const result = openRouterCapabilities(model)
+      const parameters = model.supported_parameters
+      if (Array.isArray(parameters) && parameters.every(item => typeof item === 'string')) {
+        result.toolCall = parameters.includes('tools') || parameters.includes('tool_choice')
+        if (parameters.includes('reasoning')) result.reasoning = true
+      }
+      // A reasoning flag alone does not advertise configurable effort levels.
+      if (result.reasoning && !result.variants) result.variants = {}
+
       const context = tokenLimit(model.context_window)
       const output = tokenLimit(model.max_output_tokens)
       if (context) result.limit = createModelLimits(context, output)

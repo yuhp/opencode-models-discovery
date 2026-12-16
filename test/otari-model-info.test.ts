@@ -82,6 +82,33 @@ describe('Otari inline model metadata', () => {
     }, context)).toEqual({ limit: { output: 8192 } })
   })
 
+  it('honors explicit capability lists without guessing effort levels', async () => {
+    const provider = {
+      id: 'otari',
+      package: '@opencode/ai/providers/openai-compatible',
+      settings: { baseURL: 'https://api.otari.ai/api/v1' },
+    }
+    const options = parseProviderDiscoveryOptions({ enabled: true, modelInfoFormat: 'otari' })!
+    const data = [
+      { id: 'reasoner', supported_parameters: ['reasoning', 'temperature'] },
+      { id: 'always-on', reasoning: { default_enabled: true } },
+      { id: 'plain', supported_parameters: [] },
+      { id: 'unspecified' },
+    ]
+    const inventory = await discoverInventory([provider], new Map([[provider.id, options]]),
+      async () => Response.json({ data }))
+    const models = inventory.get(provider.id)!
+    expect(models.get('reasoner')).toMatchObject({ capabilities: { tools: false }, reasoning: true, variants: [] })
+    expect(models.get('always-on')).toMatchObject({ reasoning: true, variants: [] })
+    expect(models.get('plain')?.capabilities.tools).toBe(false)
+    expect(models.get('unspecified')?.capabilities.tools).toBe(true)
+  })
+
+  it('skips models that require an encrypted relay but keeps mixed offerings', () => {
+    expect(enricher.enrich({ id: 'private', type: 'chat', private_only: true }, context)).toEqual({ skip: true })
+    expect(enricher.enrich({ id: 'mixed', private_inference: [{}] }, context)).toEqual({})
+  })
+
   it('filters known non-chat models only when requested', () => {
     const model = { id: 'voice', type: 'speech' }
     expect(enricher.enrich(model, context)).toEqual({ skip: true })

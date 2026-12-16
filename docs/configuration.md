@@ -547,7 +547,9 @@ Use `modelInfoFormat: "otari"` with the [Otari gateway](https://otari.ai/). Set 
 
 Otari supplies `context_window` and `max_output_tokens`. Remove any manual `limit` or `cost` overrides for models that should follow the catalog. The `pricing` fields already use prices per million tokens. OpenCode estimates costs from base input, output, cache read, and cache write rates. Conditional multipliers and pricing tiers can change the final charge.
 
-With `filterNonChat` enabled, the plugin skips models with a nonempty `type` other than `chat`. Models without a type remain available.
+With `filterNonChat` enabled, the plugin skips models with a nonempty `type` other than `chat`. Models without a type remain available. Models marked `private_only` require an encrypted relay and are always skipped.
+
+When Otari lists `supported_parameters`, the plugin enables tool calling only for models that advertise `tools` or `tool_choice`. It offers reasoning levels only when Otari lists them in `reasoning.supported_efforts`.
 
 ### Bifrost Model Info
 
