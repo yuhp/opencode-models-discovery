@@ -48,7 +48,7 @@ Point the provider at the llama-swap proxy and enable discovery:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.2"
+    "opencode-models-discovery@2.5.0"
   ],
   "providers": {
     "llama-swap": {
