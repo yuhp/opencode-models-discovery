@@ -23,6 +23,7 @@ For local inference engines, self-hosted gateways, and metadata enrichment forma
 - **Ollama**: [Ollama Model Info](../configuration.md#ollama-model-info) (`modelInfoFormat: "ollama"`)
 - **OmniRoute**: [OmniRoute Model Info](../configuration.md#omniroute-model-info) (`modelInfoFormat: "omniroute"`)
 - **OpenRouter**: [OpenRouter Model Info](../configuration.md#openrouter-model-info) (`modelInfoFormat: "openrouter"`)
+- **Otari**: [Otari Model Info](../configuration.md#otari-model-info) (`modelInfoFormat: "otari"`)
 - **vLLM**: [vLLM Model Info](../configuration.md#vllm-model-info) (`modelInfoFormat: "vllm"`)
 
 ## Disclaimer
