@@ -9,6 +9,7 @@ import { createVLLMEnricher } from '../../src/utils/model-info/vllm'
 import { createLlamaSwapEnricher } from '../../src/utils/model-info/llamaswap'
 import { createOmniRouteEnricher } from '../../src/utils/model-info/omniroute'
 import { createOpenRouterEnricher } from '../../src/utils/model-info/openrouter'
+import { createOtariEnricher } from '../../src/utils/model-info/otari'
 import { createLMStudioEnricher } from '../../src/utils/model-info/lmstudio'
 import { createAIProxyEnricher } from '../../src/utils/model-info/aiproxy'
 
@@ -220,6 +221,26 @@ describe('V1/V2 shared-core parity', () => {
     expect(mapped.capabilities.input).toEqual(['text', 'image'])
     expect(mapped.capabilities.tools).toBe(true)
     expect(mapped.cost).toEqual([{ input: 2, output: 10, cache: { read: 0, write: 0 } }])
+  })
+
+  it('keeps Otari per-million rates and limits equivalent across hosts', () => {
+    const [draft] = discoverModelDrafts([{
+      id: 'vendor/chat',
+      context_window: 128_000,
+      max_output_tokens: 16_384,
+      pricing: { unit: 'token', input_price_per_million: 0.25, output_price_per_million: 1.5 },
+    }], {
+      filter: options,
+      smartModelName: true,
+      enricher: createOtariEnricher(),
+    })
+    const v1 = mapToV1Model(draft)
+    const v2 = mapToDiscoveredV2Model(draft, options)
+
+    expect(v1.limit).toEqual({ context: 128_000, output: 16_384 })
+    expect(v2.limit).toEqual(v1.limit)
+    expect(v1.cost).toEqual({ input: 0.25, output: 1.5 })
+    expect(v2.cost).toEqual([{ input: 0.25, output: 1.5, cache: { read: 0, write: 0 } }])
   })
 
   it('keeps native LM Studio enrichment equivalent for V1 drafts and V2 models', () => {

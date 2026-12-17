@@ -40,6 +40,7 @@ export enum ModelInfoFormat {
   LlamaSwap = 'llama-swap',
   OmniRoute = 'omniroute',
   OpenRouter = 'openrouter',
+  Otari = 'otari',
   Ollama = 'ollama',
   Gproxy = 'gproxy',
   LocalAI = 'localai',
