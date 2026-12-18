@@ -331,7 +331,12 @@ export async function discoverInventory(
     const result = await run(undefined)
     if (cached && result.retryable) {
       options?.onProvisionalCache?.(provider.id)
-      await accept(await run(cached))
+      const fallback = await run(cached)
+      // Keep the upstream failure visible even when cached models are usable.
+      await accept({
+        ...fallback,
+        failure: result.failure ?? fallback.failure,
+      })
     } else {
       await accept(result)
     }
