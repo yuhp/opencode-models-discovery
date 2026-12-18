@@ -44,6 +44,14 @@ OpenCode v2 uses `plugins` and `providers`. The plugin can be declared directly 
 
 The V2 options are the same discovery options described below, except that their path starts with `providers.<id>.settings.modelsDiscovery`. V2 defaults the discovery endpoint to `/v1/models`, uses a default request timeout of 5000 ms, and requires `enabled: true` for the provider to participate. When discovery is explicitly enabled, the adapter attempts the configured model-list endpoint regardless of the provider package; the endpoint must return an OpenAI-compatible model-list response. For a provider such as DeepSeek that exposes `/models`, set `"endpoint": "/models"`. Local plugin development should use a directory URL such as `file:///absolute/path/to/opencode-models-discovery/dist`; OpenCode v2 does not accept a direct path to a JavaScript entry file.
 
+### Pruning the OpenCode v2 catalog
+
+Set `providers.<id>.settings.modelsDiscovery.pruneMissing` to `true` to remove source models that do not match a discovered `id` or `modelID` after filtering. The default is `false`. A failed refresh reuses the last successful inventory.
+
+**An empty inventory skips pruning.** For example, if a filter selects two of 23 built-in models, those two remain. If the filter selects none, all 23 remain, even after a successful response. This also protects the catalog when the first request fails.
+
+The plugin applies the same rule to all models it sees, regardless of their origin. Models that OpenCode adds later can still appear. For example, on OpenCode 2.2.5, explicitly configured models were applied after the plugin ran. Enforce access restrictions at the provider.
+
 ### Credentials in OpenCode v2
 
 OpenCode v2 providers do not require a hardcoded `apiKey` in `opencode.json`. You can manage credentials via `/connect`:
@@ -122,7 +130,6 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, `"otari"`, and `"ollama"` |
 | `provider.<name>.options.modelsDiscovery.modelInfoAliases` | `Record<string, string>` | Maps a discovered model id to the models.dev catalog key that describes it, for `"models.dev"`, `"aiproxy"`, and `"cliproxyapi"`. Use when a provider exposes renamed or plan-specific ids. Keys and values must be non-empty strings; invalid entries are rejected by the v1 hook validator and ignored by the v2 parser |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
-| `provider.<name>.options.modelsDiscovery.pruneMissing` | `boolean` | OpenCode v2 only. Remove models from the provider's catalog when the provider's models endpoint doesn't list them by `id` or `modelID`, including ones excluded by the filters below. The plugin can't tell config-declared models from built-in ones, so any model it sees is pruned the same way; on OpenCode 2.2.5, models declared in `provider.<name>.models` were applied after the plugin and stayed. A failed refresh reuses the last successful list, and nothing is removed until one succeeds. Defaults to `false` |
 | `provider.<name>.options.modelsDiscovery.models.includeRegex` | `string[]` | Shortcut regex allow-list for discovered model ids only |
 | `provider.<name>.options.modelsDiscovery.models.excludeRegex` | `string[]` | Shortcut regex deny-list for discovered model ids only |
 | `provider.<name>.options.modelsDiscovery.models.includeBy` | `{ field: string, equals: string \| number \| boolean \| null }[]` or `{ field: string, match: string }[]` | Allow-list for top-level raw provider model fields |
