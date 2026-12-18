@@ -159,6 +159,9 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     await transformsRegistration
   }
 
+  // Only refresh operations may replace the providers used by the catalog
+  // transform. Read-only RPCs must keep resolved credentials intact while
+  // startup discovery is still publishing results.
   const syncConfiguredProviders = async (): Promise<boolean> => {
     const configured = await configuredProviders(ctx)
     providers.splice(0, providers.length, ...configured.providers)
@@ -314,15 +317,21 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     return activeRefresh
   }
 
-  const collectStatus = async (options?: DiscoveryStatusInput): Promise<DiscoveryStatusProviderReport[]> => {
+  const collectStatus = async (
+    options?: DiscoveryStatusInput,
+    configured: {
+      readonly providers: readonly ConfiguredProvider[]
+      readonly discovery: ReadonlyMap<string, ProviderDiscoveryOptions>
+    } = { providers, discovery },
+  ): Promise<DiscoveryStatusProviderReport[]> => {
     const inventory = controller.getInventory()
     const reports: DiscoveryStatusProviderReport[] = []
     const storageBackend = ctx.storage ? createV2StorageCache(ctx.storage) : undefined
 
-    for (const provider of providers) {
-      const providerDiscoveryOptions = discovery.get(provider.id)
-        const modelsMap = inventory.get(provider.id)
-        const models = modelsMap ? [...modelsMap.values()] : []
+    for (const provider of configured.providers) {
+      const providerDiscoveryOptions = configured.discovery.get(provider.id)
+      const modelsMap = inventory.get(provider.id)
+      const models = modelsMap ? [...modelsMap.values()] : []
       const cacheConfig = providerDiscoveryOptions?.cache
 
       let storageCacheInfo: DiscoveryStatusProviderReport["storageCache"] | undefined
@@ -378,8 +387,8 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     rpcRegistration = await ctx.rpc.register(DiscoveryRpcDefinition, {
       status: async (rawInput) => {
         const input = rawInput as DiscoveryStatusInput | undefined
-        await syncConfiguredProviders()
-        const reports = await collectStatus(input)
+        const configured = await configuredProviders(ctx)
+        const reports = await collectStatus(input, configured)
         const overrides = await listModelOverrides(ctx.storage, input?.providerID)
         const overrideByModel = new Map(overrides.map((override) => [`${override.providerID}:${override.modelID}`, override]))
         return {
@@ -445,11 +454,11 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
       },
       cacheInspect: async (rawInput) => {
         const input = rawInput as { readonly providerID?: string } | undefined
-        await syncConfiguredProviders()
+        const configured = await configuredProviders(ctx)
         const storageBackend = ctx.storage ? createV2StorageCache(ctx.storage) : undefined
         const targetProviders = input?.providerID
-          ? providers.filter((p) => p.id === input.providerID)
-          : providers
+          ? configured.providers.filter((p) => p.id === input.providerID)
+          : configured.providers
         const entries: RpcCacheEntry[] = []
 
         if (input?.providerID && targetProviders.length === 0) {
@@ -481,7 +490,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         }
 
         for (const provider of targetProviders) {
-          const providerDiscoveryOptions = discovery.get(provider.id)
+          const providerDiscoveryOptions = configured.discovery.get(provider.id)
           const cacheConfig = providerDiscoveryOptions?.cache
           if (!cacheConfig?.enabled) {
             entries.push({ providerID: provider.id, status: "empty" })

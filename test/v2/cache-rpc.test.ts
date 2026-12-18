@@ -106,6 +106,131 @@ describe("V2 Cache Operations RPC", () => {
       }
     }
 
+    function readAuthorization(
+      ctx: ReturnType<typeof createTestSetup>["ctx"],
+    ) {
+      const transform = ctx.provider.transform.mock.calls[0]?.[0]
+      expect(transform).toBeTypeOf("function")
+
+      const provider = {
+        integrationID: "local",
+        headers: {
+          authorization: "Bearer previous-key",
+          "x-test": "preserved",
+        } as Record<string, string>,
+      }
+
+      const editor = {
+        get: vi.fn(() => ({
+          provider,
+          models: new Map(),
+        })),
+        update: vi.fn((
+          _id: string,
+          update: (draft: typeof provider) => void,
+        ) => update(provider)),
+        add: vi.fn(),
+        models: { set: vi.fn() },
+      }
+
+      transform(editor)
+      expect(provider.headers["x-test"]).toBe("preserved")
+      return provider.headers.authorization
+    }
+
+    it.each(["status", "cacheInspect"] as const)(
+      "preserves resolved authorization after %s during startup discovery",
+      async (method) => {
+        const setup = setupStartup(3600)
+        const connection = setup.ctx.integration.connection
+        connection.active.mockResolvedValue({
+          type: "key",
+          id: "local-connection",
+        })
+        connection.resolve.mockResolvedValue({
+          type: "key",
+          key: "resolved-test-key",
+        })
+
+        const stop = await plugin.setup(setup.ctx as never)
+        try {
+          expect(readAuthorization(setup.ctx))
+            .toBe("Bearer resolved-test-key")
+
+          const before = setup.ctx.provider.reload.mock.calls.length
+          const result = await setup.rpcHandlers[method]!({
+            providerID: "local",
+          })
+
+          expect(JSON.stringify(result))
+            .not.toContain("resolved-test-key")
+          expect(connection.resolve).toHaveBeenCalledTimes(1)
+
+          setup.finish()
+
+          await vi.waitFor(() => {
+            expect(setup.ctx.provider.reload.mock.calls.length)
+              .toBeGreaterThan(before)
+          })
+
+          expect(readAuthorization(setup.ctx))
+            .toBe("Bearer resolved-test-key")
+          expect(setup.fetcher).toHaveBeenCalledTimes(1)
+          expect(connection.resolve).toHaveBeenCalledTimes(1)
+        } finally {
+          stop()
+          setup.fetcher.mockRestore()
+        }
+      },
+    )
+
+    it("uses rotated credentials and removes revoked authorization after inspection", async () => {
+      const setup = setupStartup(60)
+      const connection = setup.ctx.integration.connection
+      connection.active.mockResolvedValue({
+        type: "key",
+        id: "local-connection",
+      })
+      connection.resolve.mockResolvedValue({
+        type: "key",
+        key: "first-key",
+      })
+
+      const stop = await plugin.setup(setup.ctx as never)
+      try {
+        expect(readAuthorization(setup.ctx))
+          .toBe("Bearer first-key")
+
+        await setup.rpcHandlers.status!({ providerID: "local" })
+        expect(readAuthorization(setup.ctx))
+          .toBe("Bearer first-key")
+
+        connection.resolve.mockResolvedValue({
+          type: "key",
+          key: "second-key",
+        })
+
+        await setup.rpcHandlers.refresh!({ force: false })
+        expect(readAuthorization(setup.ctx))
+          .toBe("Bearer second-key")
+
+        await setup.rpcHandlers.cacheInspect!({
+          providerID: "local",
+        })
+        expect(readAuthorization(setup.ctx))
+          .toBe("Bearer second-key")
+
+        connection.active.mockResolvedValue(undefined)
+        await setup.rpcHandlers.refresh!({ force: false })
+
+        expect(readAuthorization(setup.ctx)).toBeUndefined()
+        expect(setup.fetcher).not.toHaveBeenCalled()
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
     it("uses fresh cache before the one-hour boundary without fetching", async () => {
       const setup = setupStartup(3599)
       const stop = await plugin.setup(setup.ctx as never)
