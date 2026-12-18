@@ -29,7 +29,7 @@ OpenCode v2 uses `plugins` and `providers`. Discovery settings belong under `pro
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.5.0"
+    "opencode-models-discovery@2.6.0"
   ],
   "providers": {
     "gateway": {
@@ -73,7 +73,7 @@ For OpenCode v1 (`1.18.29+`), use `plugin`, `provider`, and `options`:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugin": ["opencode-models-discovery@2.5.0"],
+  "plugin": ["opencode-models-discovery@2.6.0"],
   "provider": {
     "lmstudio": {
       "npm": "@ai-sdk/openai-compatible",
@@ -105,7 +105,7 @@ Enrichment is opt-in. Without `modelInfoFormat`, the plugin does not contact ext
 
 Supported formats include:
 
-`aiproxy`, `bifrost`, `cliproxyapi`, `gproxy`, `litellm`, `litellm-inline`, `lmstudio`, `llama-swap`, `localai`, `models.dev`, `ollama`, `omniroute`, `openrouter`, and `vllm`.
+`aiproxy`, `bifrost`, `cliproxyapi`, `gproxy`, `litellm`, `litellm-inline`, `lmstudio`, `llama-swap`, `localai`, `models.dev`, `ollama`, `omniroute`, `openrouter`, `otari`, and `vllm`.
 
 Example using `models.dev`:
 

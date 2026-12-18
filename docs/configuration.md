@@ -14,7 +14,7 @@ OpenCode v2 uses `plugins` and `providers`. The plugin can be declared directly 
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.5.0"
+    "opencode-models-discovery@2.6.0"
   ],
   "providers": {
     "my-provider": {
@@ -57,7 +57,7 @@ Optionally, you can set `providers.<id>.settings.integrationID` if you want a pr
 
 The V2 adapter does not use the V1 persisted disk-cache format or V1 XDG auth-store fallback. V2 caching is disabled by default. When `modelsDiscovery.cache.enabled` is `true`, V2 stores the raw model-list response and enrichment results through the host-provided `ctx.storage` API. `ttlSeconds` defaults to `86400` seconds (24 hours). The `models_discovery_status` tool accepts `rawCache: true` to include cached raw models and enrichments in its report. The V2 adapter also provides the native TUI commands `/models-discovery-refresh` and `/models-discovery-console`, plus the `models_discovery_refresh` and `models_discovery_status` agent tools. `/models-discovery-console` opens a unified console for browsing Providers → models → structured model metadata and for inspecting or clearing caches. Use `/models-discovery-console status --provider hyy` to filter the browser to one Provider. Per-model overrides use the `overrides:<providerID>:<modelID>` storage namespace and are independent from discovery cache clearing. After rebuilding a local plugin, restart the OpenCode v2 background service with `opencode service restart`.
 
-On a V2 cache hit, Bifrost, vLLM, llama-swap, OmniRoute, and OpenRouter reapply their inline metadata parsers to the cached model list using the current discovery settings. Formats that use a separate metadata source reuse their saved enrichment results.
+On a V2 cache hit, Bifrost, vLLM, llama-swap, OmniRoute, OpenRouter, and Otari reapply their inline metadata parsers to the cached model list using the current discovery settings. Formats that use a separate metadata source reuse their saved enrichment results.
 
 ### Hot-reloading and Deleting Settings in OpenCode v2
 
@@ -119,7 +119,7 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.endpoint` | `string` | Provider-specific models endpoint as an origin-relative path beginning with `/`. Defaults to `/v1/models` |
 | `provider.<name>.options.modelsDiscovery.timeoutMs` | positive finite `number` | Per-request timeout for the provider's models and provider-specific metadata endpoints. Defaults to `3000` |
 | `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL. For `"cliproxyapi"`, set a same-origin endpoint with `client_version` to fetch the [Codex catalog](#cliproxyapi-model-info) |
-| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
+| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, `"otari"`, and `"ollama"` |
 | `provider.<name>.options.modelsDiscovery.modelInfoAliases` | `Record<string, string>` | Maps a discovered model id to the models.dev catalog key that describes it, for `"models.dev"`, `"aiproxy"`, and `"cliproxyapi"`. Use when a provider exposes renamed or plan-specific ids. Keys and values must be non-empty strings; invalid entries are rejected by the v1 hook validator and ignored by the v2 parser |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
 | `provider.<name>.options.modelsDiscovery.pruneMissing` | `boolean` | OpenCode v2 only. Remove models from the provider's catalog when the provider's models endpoint doesn't list them by `id` or `modelID`, including ones excluded by the filters below. The plugin can't tell config-declared models from built-in ones, so any model it sees is pruned the same way; on OpenCode 2.2.5, models declared in `provider.<name>.models` were applied after the plugin and stayed. A failed refresh reuses the last successful list, and nothing is removed until one succeeds. Defaults to `false` |
@@ -375,6 +375,7 @@ The plugin currently supports the following model info formats:
 | `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, function-calling, and reasoning-effort metadata when present |
 | `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads inline limits (`context_length`, falling back to the `max_input_tokens` window), modalities, and capabilities when present; skips non-`chat` `mode` entries when `filterNonChat` is enabled |
 | `"openrouter"` | Fields in OpenRouter's `/v1/models` response | No | Reads OpenRouter inline limits, modalities, pricing, capabilities, and reasoning metadata when present |
+| `"otari"` | Fields in Otari's `/api/v1/models` response | No | Reads token limits, base token and cache prices, modalities, tools, and reasoning efforts |
 | `"ollama"` | Ollama's `/api/show` per-model endpoint | No | Uses `/api/show` by default; makes one POST per discovered model id; set `modelInfoEndpoint` for another path or a proxy URL |
 | `"localai"` | LocalAI's `/v1/models/capabilities` listing | No | Uses `/v1/models/capabilities` by default; reads `context_size`, declared modalities, and `chat`/`vision`/`tools`/`thinking` capability flags; set `modelInfoEndpoint` for another path |
 
@@ -519,6 +520,36 @@ Use `modelInfoFormat: "openrouter"` for an [OpenRouter](https://openrouter.ai/) 
 ```
 
 For each discovered model, the plugin maps `context_length` and `top_provider.max_completion_tokens` to context and output limits, `architecture` modalities to OpenCode modalities, and OpenRouter's prompt/completion and cache pricing to per-million-token costs. It maps `supported_parameters` entries for tools and temperature, and converts `reasoning.supported_efforts` into reasoning variants. A non-empty `name` is used as the display name when `smartModelName` is enabled. Missing or malformed metadata is left unset without preventing discovery.
+
+### Otari Model Info
+
+Use `modelInfoFormat: "otari"` with the [Otari gateway](https://otari.ai/). Set the discovery endpoint explicitly because the hosted catalog lives at `/api/v1/models`. The plugin reads metadata from that same response.
+
+```jsonc
+{
+  "providers": {
+    "otari": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://api.otari.ai/api/v1",
+        "apiKey": "{env:OTARI_API_KEY}",
+        "modelsDiscovery": {
+          "enabled": true,
+          "endpoint": "/api/v1/models",
+          "modelInfoFormat": "otari",
+          "smartModelName": true
+        }
+      }
+    }
+  }
+}
+```
+
+Otari supplies `context_window` and `max_output_tokens`. Remove any manual `limit` or `cost` overrides for models that should follow the catalog. The `pricing` fields already use prices per million tokens. OpenCode estimates costs from base input, output, cache read, and cache write rates. Conditional multipliers and pricing tiers can change the final charge.
+
+With `filterNonChat` enabled, the plugin skips models with a nonempty `type` other than `chat`. Models without a type remain available. Models marked `private_only` require an encrypted relay and are always skipped.
+
+When Otari lists `supported_parameters`, the plugin enables tool calling only for models that advertise `tools` or `tool_choice`. It offers reasoning levels only when Otari lists them in `reasoning.supported_efforts`.
 
 ### Bifrost Model Info
 
@@ -911,7 +942,7 @@ For providers with custom metadata paths or non-standard behavior:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.5.0"
+    "opencode-models-discovery@2.6.0"
   ],
   "providers": {
     "lmstudio": {
@@ -960,7 +991,7 @@ In this example:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.5.0"
+    "opencode-models-discovery@2.6.0"
   ],
   "providers": {
     "ollama": {
