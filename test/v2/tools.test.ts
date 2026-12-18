@@ -24,7 +24,7 @@ describe("V2 discovery tools", () => {
         id: "local",
         name: "Local Gateway",
         enabled: true,
-        cacheConfig: { enabled: true, ttlSeconds: 3600 },
+        cacheConfig: { enabled: true, ttlSeconds: 3600, staleTtlSeconds: 86400 },
         storageCache: {
           exists: true,
           fresh: true,
@@ -49,11 +49,11 @@ describe("V2 discovery tools", () => {
     const overview = formatStatusReport(reports)
     expect(overview).toContain("Current discovery inventory has 1 models from 1 providers.")
     expect(overview).toContain("### Provider: `local` (Local Gateway)")
-    expect(overview).toContain("Cache: enabled (TTL: 3600s) | Storage: fresh (fetched at 2026-10-09T08:00:00.000Z, 1 raw models)")
-    expect(overview).not.toContain("context limit: 32,768")
+    expect(overview).toContain("Cache: enabled (TTL: 3600s, Stale TTL: 86400s) | Storage: fresh (fetched at 2026-10-09T08:00:00.000Z, 1 raw models)")
+    expect(overview).not.toContain("context limit:")
 
     const detailed = formatStatusReport(reports, { details: true })
-    expect(detailed).toContain("`local/qwen-3` (Qwen 3): context limit: 32,768, output limit: 8,192 (tools: yes, reasoning: yes)")
+    expect(detailed).toContain(`\`local/qwen-3\` (Qwen 3): context limit: ${(32768).toLocaleString()}, output limit: ${(8192).toLocaleString()} (tools: yes, reasoning: yes)`)
 
     const rawCached = formatStatusReport(reports, { rawCache: true })
     expect(rawCached).toContain("Storage Raw Cache:")

@@ -1,5 +1,8 @@
 import { ModelInfoFormat } from "../types/plugin-config.js"
 
+export const DEFAULT_CACHE_TTL_SECONDS = 3_600
+export const DEFAULT_STALE_TTL_SECONDS = 86_400
+
 export interface ModelFieldFilter {
   readonly field: string
   readonly equals?: string | number | boolean | null
@@ -24,6 +27,7 @@ export interface ProviderDiscoveryOptions {
   readonly cache?: {
     readonly enabled: boolean
     readonly ttlSeconds: number
+    readonly staleTtlSeconds: number
   }
 }
 
@@ -104,7 +108,10 @@ export function parseProviderDiscoveryOptions(raw: unknown): ProviderDiscoveryOp
         enabled: true,
         ttlSeconds: typeof cacheValue.ttlSeconds === "number" && Number.isFinite(cacheValue.ttlSeconds) && cacheValue.ttlSeconds > 0
           ? cacheValue.ttlSeconds
-          : 86_400,
+          : DEFAULT_CACHE_TTL_SECONDS,
+        staleTtlSeconds: typeof cacheValue.staleTtlSeconds === "number" && Number.isFinite(cacheValue.staleTtlSeconds) && cacheValue.staleTtlSeconds >= 0
+          ? cacheValue.staleTtlSeconds
+          : DEFAULT_STALE_TTL_SECONDS,
       }
     : undefined
 

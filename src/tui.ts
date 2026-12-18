@@ -466,6 +466,7 @@ export default defineTuiPlugin({
                       `Status: ${entry.status}`,
                       entry.modelCount !== undefined ? `Models: ${entry.modelCount}` : undefined,
                       entry.ttlSeconds !== undefined ? `TTL: ${entry.ttlSeconds}s` : undefined,
+                      entry.staleTtlSeconds !== undefined ? `Stale TTL: ${entry.staleTtlSeconds}s` : undefined,
                       entry.fetchedAt ? `Fetched: ${entry.fetchedAt}` : undefined,
                     ].filter(Boolean)
                     return parts.join(" | ")

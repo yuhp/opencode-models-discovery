@@ -4,7 +4,6 @@ import { buildModelInfoURL } from '../../core/model-info-url'
 
 export const DEFAULT_OLLAMA_ENDPOINT = '/api/show'
 export const DEFAULT_OLLAMA_CONCURRENCY = 4
-const DEFAULT_OLLAMA_TIMEOUT_MS = 5000
 
 interface ParsedOllamaMetadata {
   readonly contextLength?: number
@@ -112,7 +111,7 @@ export function createOllamaEnricher(options: ModelEnricherDeferredContext): Mod
   const metadata = new Map<string, ParsedOllamaMetadata>()
   const showUrl = buildModelInfoURL(options.baseURL, options.endpoint ?? DEFAULT_OLLAMA_ENDPOINT)
   const fetcher = options.fetcher ?? globalThis.fetch
-  const timeoutMs = options.timeoutMs ?? DEFAULT_OLLAMA_TIMEOUT_MS
+  const { timeoutMs } = options
   const headers = new Headers({ accept: 'application/json', 'content-type': 'application/json' })
   if (options.apiKey) headers.set('authorization', `Bearer ${options.apiKey}`)
 

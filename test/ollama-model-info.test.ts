@@ -4,6 +4,7 @@ import { prepareModelEnricher } from '../src/core/model-enrichment'
 import showGemma from './fixtures/ollama/show-gemma.json'
 
 const BASE_URL = 'http://127.0.0.1:11434/v1'
+const CONTEXT = { baseURL: BASE_URL, timeoutMs: 5000 }
 
 function jsonResponse(body: unknown, status = 200): Response {
   return {
@@ -15,7 +16,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 async function enrichedResult(body: unknown, filterNonChat = true) {
   const fetcher = vi.fn().mockResolvedValue(jsonResponse(body))
-  const enricher = createOllamaEnricher({ baseURL: BASE_URL, fetcher })
+  const enricher = createOllamaEnricher({ ...CONTEXT, fetcher })
   await prepareModelEnricher(enricher, ['model'])
   return enricher!.enrich({ id: 'model' }, { filterNonChat })
 }
@@ -23,7 +24,7 @@ async function enrichedResult(body: unknown, filterNonChat = true) {
 describe('Ollama model info enricher', () => {
   it('posts each discovered id to /api/show and maps context and capabilities', async () => {
     const fetcher = vi.fn().mockResolvedValue(jsonResponse(showGemma))
-    const enricher = createOllamaEnricher({ baseURL: BASE_URL, fetcher })
+    const enricher = createOllamaEnricher({ ...CONTEXT, fetcher })
 
     await prepareModelEnricher(enricher, ['gemma4-e2b'])
 
@@ -134,7 +135,7 @@ describe('Ollama model info enricher', () => {
       if (model === 'missing') return jsonResponse({}, 404)
       throw new Error('timeout')
     })
-    const enricher = createOllamaEnricher({ baseURL: BASE_URL, fetcher, logger: { warn } })
+    const enricher = createOllamaEnricher({ ...CONTEXT, fetcher, logger: { warn } })
 
     await expect(prepareModelEnricher(enricher, ['good', 'missing', 'boom'])).resolves.toBeUndefined()
 
@@ -146,7 +147,7 @@ describe('Ollama model info enricher', () => {
 
   it('keeps an enricher that no-ops when every request fails', async () => {
     const fetcher = vi.fn().mockRejectedValue(new Error('offline'))
-    const enricher = createOllamaEnricher({ baseURL: BASE_URL, fetcher })
+    const enricher = createOllamaEnricher({ ...CONTEXT, fetcher })
 
     await prepareModelEnricher(enricher, ['alpha', 'beta'])
 
@@ -164,7 +165,7 @@ describe('Ollama model info enricher', () => {
       active -= 1
       return jsonResponse({ capabilities: ['completion'] })
     })
-    const enricher = createOllamaEnricher({ baseURL: BASE_URL, fetcher })
+    const enricher = createOllamaEnricher({ ...CONTEXT, fetcher })
 
     await enricher!.prepare!(Array.from({ length: 10 }, (_, index) => `model-${index}`))
 
@@ -175,7 +176,7 @@ describe('Ollama model info enricher', () => {
   it('honors an absolute modelInfoEndpoint override', async () => {
     const fetcher = vi.fn().mockResolvedValue(jsonResponse(showGemma))
     const enricher = createOllamaEnricher({
-      baseURL: BASE_URL,
+      ...CONTEXT,
       endpoint: 'http://proxy.example/api/show',
       fetcher,
     })
@@ -187,7 +188,7 @@ describe('Ollama model info enricher', () => {
 
   it('does not refetch ids that were already prepared', async () => {
     const fetcher = vi.fn().mockResolvedValue(jsonResponse(showGemma))
-    const enricher = createOllamaEnricher({ baseURL: BASE_URL, fetcher })
+    const enricher = createOllamaEnricher({ ...CONTEXT, fetcher })
 
     await enricher!.prepare!(['gemma4-e2b', 'gemma4-e2b'])
     await enricher!.prepare!(['gemma4-e2b'])
@@ -197,7 +198,7 @@ describe('Ollama model info enricher', () => {
 
   it('does not enrich unknown models', async () => {
     const fetcher = vi.fn().mockResolvedValue(jsonResponse(showGemma))
-    const enricher = createOllamaEnricher({ baseURL: BASE_URL, fetcher })
+    const enricher = createOllamaEnricher({ ...CONTEXT, fetcher })
 
     await prepareModelEnricher(enricher, ['gemma4-e2b'])
 

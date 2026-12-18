@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import plugin from "../../src/v2/index.js"
-import { discoveryCacheKey } from "../../src/core/discovery-cache.js"
-import { DiscoveryRpcDefinition, type RpcCacheClearOutput, type RpcCacheInspectOutput, type RpcStatusOutput, type RpcOverrideListOutput } from "../../src/v2/rpc.js"
+import { createDiscoveryCacheEntry, discoveryCacheKey } from "../../src/core/discovery-cache.js"
+import { DiscoveryRpcDefinition, type RpcCacheClearOutput, type RpcCacheInspectOutput, type RpcRefreshOutput, type RpcStatusOutput, type RpcOverrideListOutput } from "../../src/v2/rpc.js"
 
 describe("V2 Cache Operations RPC", () => {
   function createTestSetup(providersList: Array<Record<string, unknown>> = []) {
@@ -79,6 +79,561 @@ describe("V2 Cache Operations RPC", () => {
 
     return { ctx, storageStore, rpcHandlers }
   }
+
+  describe("startup discovery", () => {
+    function setupStartup(ageSeconds?: number) {
+      const baseURL = "http://127.0.0.1:1234/v1"
+      const { ctx, storageStore, rpcHandlers } = createTestSetup([{
+        id: "local",
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL, modelsDiscovery: { enabled: true, timeoutMs: 1000, cache: { enabled: true } } },
+      }])
+      const key = discoveryCacheKey("opencode.models-discovery.v2", "local")
+      const entry = ageSeconds === undefined ? undefined : createDiscoveryCacheEntry({
+        providerID: "local", baseURL, endpoint: "/v1/models",
+      }, [{ id: "cached" }], {}, new Date(Date.now() - ageSeconds * 1000).toISOString())
+      if (entry) storageStore.set(key, entry)
+      let respond!: (response: Response) => void
+      const response = new Promise<Response>((resolve) => { respond = resolve })
+      const fetcher = vi.spyOn(globalThis, "fetch").mockReturnValue(response)
+      return {
+        ctx, storageStore, rpcHandlers, key, entry, fetcher,
+        finish: (id = "live") => respond({ ok: true, json: async () => ({ data: [{ id }] }) } as Response),
+        async models() {
+          const status = await rpcHandlers.status!({ providerID: "local", details: true }) as RpcStatusOutput
+          return status.providers[0]?.models?.map((model) => model.id)
+        },
+      }
+    }
+
+    function readAuthorization(
+      ctx: ReturnType<typeof createTestSetup>["ctx"],
+    ) {
+      const transform = ctx.provider.transform.mock.calls[0]?.[0]
+      expect(transform).toBeTypeOf("function")
+
+      const provider = {
+        integrationID: "local",
+        headers: {
+          authorization: "Bearer previous-key",
+          "x-test": "preserved",
+        } as Record<string, string>,
+      }
+
+      const editor = {
+        get: vi.fn(() => ({
+          provider,
+          models: new Map(),
+        })),
+        update: vi.fn((
+          _id: string,
+          update: (draft: typeof provider) => void,
+        ) => update(provider)),
+        add: vi.fn(),
+        models: { set: vi.fn() },
+      }
+
+      transform(editor)
+      expect(provider.headers["x-test"]).toBe("preserved")
+      return provider.headers.authorization
+    }
+
+    function expireStartupCache(
+      setup: ReturnType<typeof setupStartup>,
+    ) {
+      if (!setup.entry) {
+        throw new Error("Expected an existing cache entry")
+      }
+
+      const stale = {
+        ...setup.entry,
+        fetchedAt: new Date(
+          Date.now() - 3_601_000,
+        ).toISOString(),
+      }
+
+      setup.storageStore.set(setup.key, stale)
+      return stale
+    }
+
+    it.each(["status", "cacheInspect"] as const)(
+      "preserves resolved authorization after %s during startup discovery",
+      async (method) => {
+        const setup = setupStartup(3600)
+        const connection = setup.ctx.integration.connection
+        connection.active.mockResolvedValue({
+          type: "key",
+          id: "local-connection",
+        })
+        connection.resolve.mockResolvedValue({
+          type: "key",
+          key: "resolved-test-key",
+        })
+
+        const stop = await plugin.setup(setup.ctx as never)
+        try {
+          expect(readAuthorization(setup.ctx))
+            .toBe("Bearer resolved-test-key")
+
+          const before = setup.ctx.provider.reload.mock.calls.length
+          const result = await setup.rpcHandlers[method]!({
+            providerID: "local",
+          })
+
+          expect(JSON.stringify(result))
+            .not.toContain("resolved-test-key")
+          expect(connection.resolve).toHaveBeenCalledTimes(1)
+
+          setup.finish()
+
+          await vi.waitFor(() => {
+            expect(setup.ctx.provider.reload.mock.calls.length)
+              .toBeGreaterThan(before)
+          })
+
+          expect(readAuthorization(setup.ctx))
+            .toBe("Bearer resolved-test-key")
+          expect(setup.fetcher).toHaveBeenCalledTimes(1)
+          expect(connection.resolve).toHaveBeenCalledTimes(1)
+        } finally {
+          stop()
+          setup.fetcher.mockRestore()
+        }
+      },
+    )
+
+    it("uses rotated credentials and removes revoked authorization after inspection", async () => {
+      const setup = setupStartup(60)
+      const connection = setup.ctx.integration.connection
+      connection.active.mockResolvedValue({
+        type: "key",
+        id: "local-connection",
+      })
+      connection.resolve.mockResolvedValue({
+        type: "key",
+        key: "first-key",
+      })
+
+      const stop = await plugin.setup(setup.ctx as never)
+      try {
+        expect(readAuthorization(setup.ctx))
+          .toBe("Bearer first-key")
+
+        await setup.rpcHandlers.status!({ providerID: "local" })
+        expect(readAuthorization(setup.ctx))
+          .toBe("Bearer first-key")
+
+        connection.resolve.mockResolvedValue({
+          type: "key",
+          key: "second-key",
+        })
+
+        await setup.rpcHandlers.refresh!({ force: false })
+        expect(readAuthorization(setup.ctx))
+          .toBe("Bearer second-key")
+
+        await setup.rpcHandlers.cacheInspect!({
+          providerID: "local",
+        })
+        expect(readAuthorization(setup.ctx))
+          .toBe("Bearer second-key")
+
+        connection.active.mockResolvedValue(undefined)
+        await setup.rpcHandlers.refresh!({ force: false })
+
+        expect(readAuthorization(setup.ctx)).toBeUndefined()
+        expect(setup.fetcher).not.toHaveBeenCalled()
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
+    it.each([500, 503])(
+      "reports HTTP %i while serving stale models on manual refresh",
+      async (statusCode) => {
+        const setup = setupStartup(60)
+        const stop = await plugin.setup(setup.ctx as never)
+
+        try {
+          const stale = expireStartupCache(setup)
+          const fallbackEntry = { ...stale, rawModels: [{ id: "stale-fallback" }] }
+          setup.storageStore.set(setup.key, fallbackEntry)
+          setup.ctx.storage.set.mockClear()
+
+          setup.fetcher.mockResolvedValueOnce(
+            new Response(null, {
+              status: statusCode,
+              statusText: "Upstream failure",
+            }),
+          )
+
+          const result = await setup.rpcHandlers.refresh!({
+            force: false,
+          }) as RpcRefreshOutput
+
+          expect(result.models).toBe(1)
+          expect(result.failures).toHaveLength(1)
+          expect(result.failures?.[0]).toMatchObject({
+            providerID: "local",
+            status: statusCode,
+            statusText: "Upstream failure",
+            isAuthError: false,
+          })
+
+          const status = await setup.rpcHandlers.status!({
+            providerID: "local",
+            details: true,
+          }) as RpcStatusOutput
+
+          expect(status.providers[0]?.error)
+            .toMatchObject({
+              providerID: "local",
+              status: statusCode,
+            })
+
+          expect(await setup.models()).toEqual(["stale-fallback"])
+          expect(setup.storageStore.get(setup.key)).toBe(fallbackEntry)
+          expect(setup.ctx.storage.set).not.toHaveBeenCalled()
+          expect(setup.fetcher).toHaveBeenCalledTimes(1)
+        } finally {
+          stop()
+          setup.fetcher.mockRestore()
+        }
+      },
+    )
+
+    it("reports a network timeout while retaining stale models", async () => {
+      const setup = setupStartup(60)
+      const stop = await plugin.setup(setup.ctx as never)
+
+      try {
+        const stale = expireStartupCache(setup)
+
+        setup.fetcher.mockRejectedValueOnce(
+          new Error("Discovery request timed out"),
+        )
+
+        const result = await setup.rpcHandlers.refresh!({
+          force: false,
+        }) as RpcRefreshOutput
+
+        expect(result.failures).toHaveLength(1)
+        expect(result.failures?.[0]).toMatchObject({
+          providerID: "local",
+          message: "Discovery request timed out",
+        })
+
+        expect(await setup.models()).toEqual(["cached"])
+        expect(setup.storageStore.get(setup.key)).toBe(stale)
+        expect(setup.fetcher).toHaveBeenCalledTimes(1)
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
+    it("reports an invalid discovery payload while retaining stale models", async () => {
+      const setup = setupStartup(60)
+      const stop = await plugin.setup(setup.ctx as never)
+
+      try {
+        const stale = expireStartupCache(setup)
+
+        setup.fetcher.mockResolvedValueOnce(
+          new Response(JSON.stringify({ invalid: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        )
+
+        const result = await setup.rpcHandlers.refresh!({
+          force: false,
+        }) as RpcRefreshOutput
+
+        expect(result.failures).toHaveLength(1)
+        expect(result.failures?.[0]?.message)
+          .toContain('expected array in "data" property')
+        expect(await setup.models()).toEqual(["cached"])
+        expect(setup.storageStore.get(setup.key)).toBe(stale)
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
+    it("clears the stale fallback error after a successful refresh", async () => {
+      const setup = setupStartup(60)
+      const stop = await plugin.setup(setup.ctx as never)
+
+      try {
+        const stale = expireStartupCache(setup)
+
+        setup.fetcher
+          .mockResolvedValueOnce(
+            new Response(null, { status: 503 }),
+          )
+          .mockResolvedValueOnce(
+            new Response(JSON.stringify({
+              data: [{ id: "recovered" }],
+            }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          )
+
+        const failed = await setup.rpcHandlers.refresh!({
+          force: false,
+        }) as RpcRefreshOutput
+
+        expect(failed.failures?.[0]?.status).toBe(503)
+        expect(await setup.models()).toEqual(["cached"])
+        expect(setup.storageStore.get(setup.key)).toBe(stale)
+
+        const recovered = await setup.rpcHandlers.refresh!({
+          force: false,
+        }) as RpcRefreshOutput
+
+        expect(recovered.failures).toEqual([])
+        expect(await setup.models()).toEqual(["recovered"])
+
+        const status = await setup.rpcHandlers.status!({
+          providerID: "local",
+        }) as RpcStatusOutput
+
+        expect(status.providers[0]?.error).toBeUndefined()
+        expect(setup.storageStore.get(setup.key))
+          .toMatchObject({
+            rawModels: [{ id: "recovered" }],
+          })
+        expect(setup.fetcher).toHaveBeenCalledTimes(2)
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
+    it.each([401, 403])(
+      "preserves authentication failure HTTP %i with stale cache",
+      async (statusCode) => {
+        const setup = setupStartup(60)
+        const stop = await plugin.setup(setup.ctx as never)
+
+        try {
+          const stale = expireStartupCache(setup)
+
+          setup.fetcher.mockResolvedValueOnce(
+            new Response(null, { status: statusCode }),
+          )
+
+          const result = await setup.rpcHandlers.refresh!({
+            force: false,
+          }) as RpcRefreshOutput
+
+          expect(result.failures).toHaveLength(1)
+          expect(result.failures?.[0]).toMatchObject({
+            providerID: "local",
+            status: statusCode,
+            isAuthError: true,
+          })
+          expect(setup.storageStore.get(setup.key)).toBe(stale)
+        } finally {
+          stop()
+          setup.fetcher.mockRestore()
+        }
+      },
+    )
+
+    it.each([401, 403])(
+      "keeps published models and never serves stale cache on authentication failure HTTP %i",
+      async (statusCode) => {
+        const setup = setupStartup(60)
+        const stop = await plugin.setup(setup.ctx as never)
+
+        try {
+          const stale = expireStartupCache(setup)
+          setup.storageStore.set(setup.key, {
+            ...stale,
+            rawModels: [{ id: "stale-other" }],
+          })
+
+          setup.fetcher.mockResolvedValueOnce(
+            new Response(null, { status: statusCode }),
+          )
+
+          const result = await setup.rpcHandlers.refresh!({
+            force: false,
+          }) as RpcRefreshOutput
+
+          expect(result.failures).toHaveLength(1)
+          expect(result.failures?.[0]).toMatchObject({
+            providerID: "local",
+            status: statusCode,
+            isAuthError: true,
+          })
+          expect(await setup.models()).toEqual(["cached"])
+          expect(await setup.models()).not.toContain("stale-other")
+        } finally {
+          stop()
+          setup.fetcher.mockRestore()
+        }
+      },
+    )
+
+    it("does not serve stale cache when a forced refresh fails with HTTP 500", async () => {
+      const setup = setupStartup(60)
+      const stop = await plugin.setup(setup.ctx as never)
+
+      try {
+        const entry = expireStartupCache(setup)
+        setup.storageStore.set(setup.key, {
+          ...entry,
+          rawModels: [{ id: "stale-only" }],
+        })
+
+        setup.fetcher.mockResolvedValueOnce(
+          new Response(null, { status: 500 }),
+        )
+
+        const result = await setup.rpcHandlers.refresh!({
+          force: true,
+        }) as RpcRefreshOutput
+
+        expect(result.failures?.[0]?.status).toBe(500)
+        expect(await setup.models()).toEqual(["cached"])
+        expect(await setup.models()).not.toContain("stale-only")
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
+    it("uses fresh cache before the one-hour boundary without fetching", async () => {
+      const setup = setupStartup(3599)
+      const stop = await plugin.setup(setup.ctx as never)
+      try {
+        expect(await setup.models()).toEqual(["cached"])
+        expect(setup.fetcher).not.toHaveBeenCalled()
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
+    it("publishes stale cache at the one-hour boundary, then replaces it after the same fetch completes", async () => {
+      const setup = setupStartup(3600)
+      const stop = await plugin.setup(setup.ctx as never)
+      try {
+        expect(await setup.models()).toEqual(["cached"])
+        expect(setup.storageStore.get(setup.key)).toBe(setup.entry)
+        setup.finish()
+        await vi.waitFor(async () => expect(await setup.models()).toEqual(["live"]))
+        expect(setup.fetcher).toHaveBeenCalledTimes(1)
+        expect(setup.storageStore.get(setup.key)).toMatchObject({ rawModels: [{ id: "live" }] })
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+
+    it.each([undefined, 86400])("waits only for timeoutMs when cache age is %s", async (age) => {
+      vi.useFakeTimers()
+      const setup = setupStartup(age)
+      const startup = plugin.setup(setup.ctx as never)
+      try {
+        await vi.advanceTimersByTimeAsync(999)
+        expect(setup.ctx.provider.reload).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(await setup.models()).toEqual([])
+        expect(setup.fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(false)
+        setup.finish()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(await setup.models()).toEqual(["live"])
+        expect(setup.fetcher).toHaveBeenCalledTimes(1)
+      } finally {
+        await vi.advanceTimersByTimeAsync(2000)
+        const stop = await startup
+        stop()
+        setup.fetcher.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it.each(["clear", "hard deadline"])("does not publish or persist a response after %s", async (action) => {
+      vi.useFakeTimers()
+      const setup = setupStartup()
+      const startup = plugin.setup(setup.ctx as never)
+      try {
+        await vi.advanceTimersByTimeAsync(1000)
+        if (action === "clear") await setup.rpcHandlers.cacheClear!({ providerID: "local" })
+        else await vi.advanceTimersByTimeAsync(1000)
+        expect(setup.fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+        setup.finish()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(await setup.models()).toEqual([])
+        expect(setup.storageStore.has(setup.key)).toBe(false)
+      } finally {
+        await vi.advanceTimersByTimeAsync(2000)
+        const stop = await startup
+        stop()
+        setup.fetcher.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it("does not let a delayed startup result replace a forced refresh", async () => {
+      const setup = setupStartup(3600)
+      const stop = await plugin.setup(setup.ctx as never)
+      try {
+        setup.fetcher.mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ id: "forced" }] }) } as Response)
+        await setup.rpcHandlers.refresh!({ force: true })
+        expect(setup.fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+        setup.finish()
+        expect(await setup.models()).toEqual(["forced"])
+        expect(setup.storageStore.get(setup.key)).toMatchObject({ rawModels: [{ id: "forced" }] })
+      } finally {
+        stop()
+        setup.fetcher.mockRestore()
+      }
+    })
+  })
+
+  describe("parallel startup", () => {
+    it("merges consecutive late results without replacing another provider's models", async () => {
+      vi.useFakeTimers()
+      const { ctx, rpcHandlers, storageStore } = createTestSetup(["a", "b"].map((id) => ({
+        id,
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: `https://${id}.example/v1`, modelsDiscovery: { enabled: true, timeoutMs: 1000 } },
+      })))
+      const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+        const id = new URL(String(url)).hostname[0]
+        await new Promise((resolve) => setTimeout(resolve, id === "a" ? 1200 : 1400))
+        return { ok: true, json: async () => ({ data: [{ id: `${id}-model` }] }) } as Response
+      })
+      const startup = plugin.setup(ctx as never)
+      const models = async () => {
+        const status = await rpcHandlers.status!({ details: true }) as RpcStatusOutput
+        return status.providers.flatMap((provider) => provider.models?.map((model) => model.id) ?? [])
+      }
+      try {
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(await models()).toEqual([])
+        expect(fetcher).toHaveBeenCalledTimes(2)
+        await vi.advanceTimersByTimeAsync(200)
+        expect(await models()).toEqual(["a-model"])
+        await vi.advanceTimersByTimeAsync(200)
+        expect(await models()).toEqual(["a-model", "b-model"])
+        expect(storageStore.size).toBe(0)
+      } finally {
+        await vi.advanceTimersByTimeAsync(2000)
+        const stop = await startup
+        stop()
+        fetcher.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+  })
 
   describe("cacheInspect", () => {
     it("reports fresh cache with model count and TTL", async () => {

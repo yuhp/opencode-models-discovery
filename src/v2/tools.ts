@@ -32,7 +32,7 @@ export interface DiscoveryStatusProviderReport {
   readonly id: string
   readonly name?: string
   readonly enabled: boolean
-  readonly cacheConfig?: { readonly enabled: boolean; readonly ttlSeconds: number }
+  readonly cacheConfig?: { readonly enabled: boolean; readonly ttlSeconds: number; readonly staleTtlSeconds?: number }
   readonly storageCache?: {
     readonly exists: boolean
     readonly fresh: boolean
@@ -82,7 +82,9 @@ export function formatStatusReport(
       const cacheStatus = provider.storageCache?.exists
         ? `${provider.storageCache.fresh ? "fresh" : "expired"} (fetched at ${provider.storageCache.fetchedAt ?? "unknown"}, ${provider.storageCache.rawModelCount ?? 0} raw models)`
         : "no storage cache entry"
-      lines.push(`- Cache: enabled (TTL: ${provider.cacheConfig.ttlSeconds}s) | Storage: ${cacheStatus}`)
+      const { ttlSeconds, staleTtlSeconds } = provider.cacheConfig
+      const stale = staleTtlSeconds === undefined ? "" : `, Stale TTL: ${staleTtlSeconds}s`
+      lines.push(`- Cache: enabled (TTL: ${ttlSeconds}s${stale}) | Storage: ${cacheStatus}`)
     } else {
       lines.push(`- Cache: disabled`)
     }

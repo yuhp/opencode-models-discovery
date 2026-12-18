@@ -5,7 +5,7 @@ import { resolveModelInfoEnricher } from '../src/core/enricher-resolver'
 import { ModelInfoFormat } from '../src/types/plugin-config'
 
 const BASE_URL = 'https://gproxy.example/v1'
-const CONTEXT = { baseURL: BASE_URL }
+const CONTEXT = { baseURL: BASE_URL, timeoutMs: 5000 }
 
 // Shared metadata surfaced by both catalog schemas, plus the neutral result
 // an inline-only model without reasoning yields.

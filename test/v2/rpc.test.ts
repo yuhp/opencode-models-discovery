@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { JsonSchema, Schema, SchemaRepresentation } from "effect"
+import { createDiscoveryCacheEntry, discoveryCacheKey } from "../../src/core/discovery-cache.js"
 import { DiscoveryRpcDefinition } from "../../src/v2/rpc.js"
 import { setupV2 } from "../../src/v2/index.js"
 
@@ -217,6 +218,125 @@ describe("DiscoveryRpcDefinition", () => {
           isAuthError: true,
         }),
       )
+
+      cleanup()
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it("emits discoveryFailed once when a configuration refresh falls back to stale cache", async () => {
+    let registeredHandlers: Record<string, Function> | undefined
+    const emitMock = vi.fn().mockResolvedValue(undefined)
+
+    const registerMock = vi.fn().mockImplementation(async (_def, handlers) => {
+      registeredHandlers = handlers
+      return { events: { emit: emitMock } }
+    })
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: [{ id: "cached" }] }),
+    } as Response)
+
+    const mockStorage = new Map<string, unknown>()
+    const baseURL = "http://localhost:11434/v1"
+    const cacheKey = discoveryCacheKey("opencode.models-discovery.v2", "local")
+    mockStorage.set(cacheKey, createDiscoveryCacheEntry({
+      providerID: "local", baseURL, endpoint: "/v1/models",
+    }, [{ id: "cached" }], {}))
+
+    let eventSubscriber: ((event: unknown) => void) | undefined
+    const eventStream = {
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            return new Promise<{ value: unknown; done: boolean }>((resolve) => {
+              eventSubscriber = (event) => resolve({ value: event, done: false })
+            })
+          },
+        }
+      },
+    }
+
+    const ctx = {
+      provider: {
+        list: vi.fn().mockResolvedValue([
+          {
+            id: "local",
+            name: "Local",
+            package: "@opencode/ai/providers/openai-compatible",
+            settings: {
+              baseURL,
+              modelsDiscovery: {
+                enabled: true,
+                cache: { enabled: true, ttlSeconds: 3600, staleTtlSeconds: 86400 },
+              },
+            },
+          },
+        ]),
+        transform: vi.fn(),
+        reload: vi.fn().mockResolvedValue(undefined),
+      },
+      integration: {
+        transform: vi.fn(),
+        reload: vi.fn().mockResolvedValue(undefined),
+        connection: {
+          active: vi.fn().mockResolvedValue(undefined),
+          resolve: vi.fn().mockResolvedValue(undefined),
+        },
+      },
+      tool: { transform: vi.fn() },
+      command: { transform: vi.fn(), reload: vi.fn().mockResolvedValue(undefined) },
+      event: { subscribe: vi.fn().mockReturnValue(eventStream) },
+      storage: {
+        get: vi.fn().mockImplementation(async (k: string) => mockStorage.get(k)),
+        set: vi.fn().mockImplementation(async (k: string, v: unknown) => { mockStorage.set(k, v) }),
+        remove: vi.fn().mockImplementation(async (k: string) => { mockStorage.delete(k) }),
+      },
+      rpc: { register: registerMock },
+    }
+
+    try {
+      const cleanup = await setupV2(ctx as any)
+
+      // Age the fresh entry past its TTL so the next refresh reads it as stale.
+      const entry = mockStorage.get(cacheKey) as { fetchedAt: string }
+      mockStorage.set(cacheKey, {
+        ...entry,
+        fetchedAt: new Date(Date.now() - 3_601_000).toISOString(),
+      })
+
+      emitMock.mockClear()
+
+      fetchSpy.mockResolvedValue({
+        ok: false,
+        status: 503,
+        statusText: "Upstream failure",
+      } as Response)
+
+      eventSubscriber?.({ type: "config.updated" })
+
+      await vi.waitFor(() => {
+        expect(emitMock).toHaveBeenCalledWith(
+          "discoveryFailed",
+          expect.objectContaining({
+            providerID: "local",
+            status: 503,
+            isAuthError: false,
+          }),
+        )
+      })
+
+      expect(
+        emitMock.mock.calls.filter(([name]) => name === "discoveryFailed"),
+      ).toHaveLength(1)
+
+      const status = await registeredHandlers!["status"]({}, {} as any)
+      expect(status.providers[0]?.error?.status).toBe(503)
+      expect(status.providers[0]?.models?.map((model) => model.id))
+        .toEqual(["cached"])
 
       cleanup()
     } finally {
