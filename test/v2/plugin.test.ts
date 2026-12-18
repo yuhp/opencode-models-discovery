@@ -7,16 +7,50 @@ function closedEvents() {
   }) }
 }
 
+function mockProvider(settings: Record<string, unknown>) {
+  const provider = {
+    id: "local",
+    package: "@opencode/ai/providers/openai-compatible",
+    settings: {} as Record<string, unknown>,
+  }
+  const record = { provider, models: new Map() }
+  const editor = {
+    list: () => [record],
+    get: () => record,
+    update: (id: string, edit: (draft: typeof provider) => void) => {
+      if (id === provider.id) edit(provider)
+    },
+    models: { set: vi.fn() },
+  }
+  type Transform = (draft: typeof editor) => void
+  const transforms: Transform[] = []
+  const applyConfig = () => {
+    provider.settings = structuredClone(settings)
+  }
+  const replay = () => {
+    provider.settings = {}
+    for (const transform of transforms) transform(editor)
+  }
+
+  return {
+    transform: vi.fn(async (transform: Transform) => {
+      transforms.push(transform)
+      replay()
+    }),
+    reload: vi.fn(async () => replay()),
+    list: vi.fn(async () => {
+      // OpenCode loads user config after startup transforms. Later transforms
+      // run after that config on every rebuild of the provider registry.
+      if (!transforms.includes(applyConfig)) {
+        transforms.push(applyConfig)
+        replay()
+      }
+      return { data: [structuredClone(provider)] }
+    }),
+  }
+}
+
 function context(overrides: Record<string, unknown> = {}) {
-  const providerTransform = vi.fn().mockImplementation(async (callback) => {
-    callback({
-      get: vi.fn().mockReturnValue(undefined),
-      add: vi.fn(),
-      update: vi.fn(),
-      models: { set: vi.fn() },
-    })
-  })
-  const providerReload = vi.fn().mockResolvedValue(undefined)
   const integrationTransform = vi.fn().mockImplementation(async (callback) => {
     callback({ update: vi.fn(), method: { update: vi.fn() } })
   })
@@ -30,21 +64,10 @@ function context(overrides: Record<string, unknown> = {}) {
     options: {
       providers: {},
     },
-    provider: {
-      transform: providerTransform,
-      reload: providerReload,
-      list: vi.fn().mockResolvedValue({ data: [{
-        id: "local",
-        name: "Local",
-        package: "@opencode/ai/providers/openai-compatible",
-        settings: {
-          baseURL: "http://127.0.0.1:1234/v1",
-          modelsDiscovery: {
-            enabled: true,
-          },
-        },
-      }] }),
-    },
+    provider: mockProvider({
+      baseURL: "http://127.0.0.1:1234/v1",
+      modelsDiscovery: { enabled: true },
+    }),
     integration: {
       transform: integrationTransform,
       reload: integrationReload,
@@ -69,10 +92,65 @@ describe("V2 plugin entrypoint", () => {
     try {
       await plugin.setup(ctx as never)
       expect(ctx.integration.transform).toHaveBeenCalledTimes(1)
-      expect(ctx.provider.transform).toHaveBeenCalledTimes(1)
+      expect(ctx.provider.transform).toHaveBeenCalledTimes(2)
       expect(ctx.integration.reload).toHaveBeenCalledTimes(1)
       expect(ctx.provider.reload).toHaveBeenCalledTimes(1)
       expect(fetcher).toHaveBeenCalledTimes(1)
+    } finally {
+      fetcher.mockRestore()
+    }
+  })
+
+  it("keeps discovery options out of provider settings across refreshes and forgets removed options", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ data: [{ id: "discovered-model" }] }),
+    )
+    const base = { baseURL: "http://127.0.0.1:1234/v1", serviceTier: "priority" }
+    const settings: Record<string, unknown> = {
+      ...base,
+      modelsDiscovery: { enabled: true, endpoint: "/custom/models" },
+    }
+    const provider = mockProvider(settings)
+    const handlers: Record<string, (input: unknown) => Promise<unknown>> = {}
+    const ctx = context({
+      provider,
+      rpc: {
+        register: vi.fn(async (_definition, rpc) => {
+          Object.assign(handlers, rpc)
+        }),
+      },
+    })
+
+    try {
+      await plugin.setup(ctx as never)
+      expect((await provider.list()).data[0].settings).toEqual(base)
+
+      const refreshed = await handlers.refresh({ force: true })
+      expect(refreshed).toMatchObject({ providers: 1, models: 1 })
+      expect(fetcher).toHaveBeenNthCalledWith(2, "http://127.0.0.1:1234/custom/models", expect.any(Object))
+      expect((await provider.list()).data[0].settings).toEqual(base)
+
+      delete settings.modelsDiscovery
+      await provider.reload()
+      const removed = await handlers.refresh({ force: true })
+      expect(removed).toMatchObject({ providers: 0, models: 0 })
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    } finally {
+      fetcher.mockRestore()
+    }
+  })
+
+  it.each([{ enabled: false }, null])("strips inactive discovery settings (%j) without fetching", async (options) => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected fetch"))
+    const baseURL = "http://127.0.0.1:1234/v1"
+    const provider = mockProvider({ baseURL, modelsDiscovery: options })
+    const ctx = context({ provider })
+
+    try {
+      const cleanup = await plugin.setup(ctx as never)
+      cleanup?.()
+      expect((await provider.list()).data[0].settings).toEqual({ baseURL })
+      expect(fetcher).not.toHaveBeenCalled()
     } finally {
       fetcher.mockRestore()
     }
@@ -97,13 +175,11 @@ describe("V2 plugin entrypoint", () => {
   })
 
   it("does not fail when no provider options are configured", async () => {
-    const ctx = context({ options: {}, provider: {
-      transform: vi.fn().mockImplementation(async (callback) => callback({ get: vi.fn().mockReturnValue(undefined), add: vi.fn(), update: vi.fn(), models: { set: vi.fn() } })),
-      reload: vi.fn().mockResolvedValue(undefined),
-      list: vi.fn().mockResolvedValue({ data: [] }),
-    } })
+    const ctx = context({ options: {} })
+    ctx.provider.list.mockResolvedValue({ data: [] })
     await expect(plugin.setup(ctx as never)).resolves.toBeTypeOf("function")
     expect(ctx.provider.reload).toHaveBeenCalled()
+    expect(ctx.provider.transform).toHaveBeenCalledTimes(1)
   })
 
   it("ignores provider definitions inside plugin options", async () => {
@@ -117,12 +193,8 @@ describe("V2 plugin entrypoint", () => {
           },
         },
       },
-      provider: {
-        transform: vi.fn().mockImplementation(async (callback) => callback({ get: vi.fn().mockReturnValue(undefined), add: vi.fn(), update: vi.fn(), models: { set: vi.fn() } })),
-        reload: vi.fn().mockResolvedValue(undefined),
-        list: vi.fn().mockResolvedValue({ data: [] }),
-      },
     })
+    ctx.provider.list.mockResolvedValue({ data: [] })
 
     try {
       await plugin.setup(ctx as never)
@@ -184,43 +256,27 @@ describe("V2 plugin entrypoint", () => {
     const fetcher = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ id: "initial-model" }] }) } as Response)
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ id: "updated-model" }] }) } as Response)
-    let currentBaseURL = "http://127.0.0.1:1234/v1"
-    let providerReloads = 0
+    const settings = {
+      baseURL: "http://127.0.0.1:1234/v1",
+      modelsDiscovery: { enabled: true, endpoint: "/v1/models" },
+    }
     const events = {
       subscribe: vi.fn().mockReturnValue((async function* () {
+        settings.baseURL = "http://127.0.0.1:5678/v1"
+        settings.modelsDiscovery.endpoint = "/v2/catalog"
         yield { type: "config.updated" }
       })()),
     }
-    const ctx = context({
-      event: events,
-      provider: {
-        transform: vi.fn().mockImplementation(async (callback) => callback({ get: vi.fn().mockReturnValue(undefined), add: vi.fn(), update: vi.fn(), models: { set: vi.fn() } })),
-        reload: vi.fn().mockImplementation(async () => {
-          providerReloads += 1
-          if (providerReloads >= 1) {
-            currentBaseURL = "http://127.0.0.1:5678/v1"
-          }
-        }),
-        list: vi.fn().mockImplementation(async () => ({ data: [{
-          id: "local",
-          name: "Local",
-          package: "@opencode/ai/providers/openai-compatible",
-          settings: {
-            baseURL: currentBaseURL,
-            modelsDiscovery: { enabled: true },
-          },
-        }] })),
-      },
-    })
+    const ctx = context({ event: events, provider: mockProvider(settings) })
 
     try {
       await plugin.setup(ctx as never)
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(ctx.provider.reload).toHaveBeenCalledTimes(3)
       expect(ctx.integration.transform).toHaveBeenCalledTimes(1)
-      expect(ctx.provider.transform).toHaveBeenCalledTimes(1)
+      expect(ctx.provider.transform).toHaveBeenCalledTimes(2)
       expect(fetcher).toHaveBeenNthCalledWith(1, "http://127.0.0.1:1234/v1/models", expect.any(Object))
-      expect(fetcher).toHaveBeenNthCalledWith(2, "http://127.0.0.1:5678/v1/models", expect.any(Object))
+      expect(fetcher).toHaveBeenNthCalledWith(2, "http://127.0.0.1:5678/v2/catalog", expect.any(Object))
     } finally {
       fetcher.mockRestore()
     }
@@ -396,19 +452,8 @@ describe("V2 plugin entrypoint", () => {
       ok: true,
       json: async () => ({ data: [{ id: "model-before-removal" }] }),
     } as Response)
-    let configured = true
     const rpcHandlers: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
     const ctx = context({
-      provider: {
-        transform: vi.fn().mockImplementation(async (callback) => callback({ get: vi.fn().mockReturnValue(undefined), add: vi.fn(), update: vi.fn(), models: { set: vi.fn() } })),
-        reload: vi.fn().mockResolvedValue(undefined),
-        list: vi.fn().mockImplementation(async () => ({ data: configured ? [{
-          id: "local",
-          name: "Local",
-          package: "@opencode/ai/providers/openai-compatible",
-          settings: { baseURL: "http://127.0.0.1:1234/v1", modelsDiscovery: { enabled: true } },
-        }] : [] })),
-      },
       rpc: {
         register: vi.fn().mockImplementation(async (definition, handlers) => {
           if (definition.id === "opencode.models-discovery") Object.assign(rpcHandlers, handlers)
@@ -420,7 +465,7 @@ describe("V2 plugin entrypoint", () => {
       await plugin.setup(ctx as never)
       const refresh = rpcHandlers.refresh as (input?: unknown) => Promise<unknown>
       const status = rpcHandlers.status as (input?: unknown) => Promise<{ providers: Array<{ id: string }> }>
-      configured = false
+      ctx.provider.list.mockResolvedValue({ data: [] })
       await refresh({ force: true })
       expect((await status({ details: true })).providers).toEqual([])
     } finally {
