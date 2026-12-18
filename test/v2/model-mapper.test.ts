@@ -4,6 +4,7 @@ import { mapToDiscoveredV2Model } from "../../src/core/model-mapper.js"
 import { parseProviderDiscoveryOptions } from "../../src/v2/provider-config.js"
 import { createModelEnricher } from "../../src/utils/model-info/index.js"
 import { ModelInfoFormat } from "../../src/types/plugin-config.js"
+import { createLlamaSwapEnricher } from "../../src/utils/model-info/llamaswap.js"
 
 const filter = { includeBy: [], excludeBy: [], includeRegex: [], excludeRegex: [] }
 
@@ -17,6 +18,17 @@ function discover(raw: Record<string, unknown>, smartModelName = true, enricher?
 }
 
 describe("V2 model-mapper", () => {
+  it.each([
+    [{ supported: true }, ["low", "medium", "high"]],
+    [{ supported: true, efforts: [] }, []],
+    [{ efforts: ["High", "high"] }, ["High", "high"]],
+  ] as const)("respects llama-swap effort declarations: %j", (reasoning, ids) => {
+    const draft = discover({ id: "model", meta: { llamaswap: { reasoning } } }, true, createLlamaSwapEnricher(null))
+    const mapped = mapToDiscoveredV2Model(draft, { smartModelName: true })
+    expect(mapped.reasoning).toBe(true)
+    expect(mapped.variants).toEqual(ids.map(id => ({ id, settings: { reasoningEffort: id } })))
+  })
+
   it("maps basic model with default smartModelName formatting", () => {
     const options = parseProviderDiscoveryOptions({ enabled: true, smartModelName: true })!
     const mapped = mapToDiscoveredV2Model(discover({ id: "deepseek-ai/deepseek-coder-33b-instruct" }), options)

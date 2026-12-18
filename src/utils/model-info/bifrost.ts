@@ -61,7 +61,8 @@ function getReasoningVariants(rawModel: Record<string, unknown>): Record<string,
 export function createBifrostEnricher(_data: unknown): ModelEnricher {
   return {
     enrich(model) {
-      const context = model.context_length
+      const contextLengths = [model.context_length, model.max_context_length].filter(hasUsableNumber)
+      const context = contextLengths.length > 0 ? Math.min(...contextLengths) : undefined
       const input = model.max_input_tokens
       const output = model.max_output_tokens
       const result: {
@@ -73,12 +74,13 @@ export function createBifrostEnricher(_data: unknown): ModelEnricher {
         variants?: Record<string, { reasoningEffort: string }>
       } = {}
 
-      if (hasUsableNumber(context)) {
-        result.limit = {
-          context,
-          ...(hasUsableNumber(input) ? { input } : {}),
-          ...(hasUsableNumber(output) ? { output } : {}),
-        }
+      const limit = {
+        ...(hasUsableNumber(context) ? { context } : {}),
+        ...(hasUsableNumber(input) ? { input } : {}),
+        ...(hasUsableNumber(output) ? { output } : {}),
+      }
+      if (Object.keys(limit).length > 0) {
+        result.limit = limit
       }
 
       const name = model.normalized_name

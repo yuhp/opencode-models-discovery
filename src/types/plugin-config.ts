@@ -31,6 +31,7 @@ export type CompiledModelFieldFilter = ModelFieldEqualsFilter | (Omit<ModelField
 
 export enum ModelInfoFormat {
   Bifrost = 'bifrost',
+  CLIProxyAPI = 'cliproxyapi',
   LiteLLM = 'litellm',
   ModelsDev = 'models.dev',
   AIProxy = 'aiproxy',
@@ -39,6 +40,7 @@ export enum ModelInfoFormat {
   LlamaSwap = 'llama-swap',
   OmniRoute = 'omniroute',
   OpenRouter = 'openrouter',
+  Otari = 'otari',
   Ollama = 'ollama',
   Gproxy = 'gproxy',
   LocalAI = 'localai',

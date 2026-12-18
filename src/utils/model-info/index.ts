@@ -7,15 +7,21 @@ import { createOmniRouteEnricher } from './omniroute'
 import { createVLLMEnricher } from './vllm'
 import { createAIProxyEnricher } from './aiproxy'
 import { createOpenRouterEnricher } from './openrouter'
+import { createOtariEnricher } from './otari'
 import { createOllamaEnricher } from './ollama'
 import { createGproxyEnricher } from './gproxy'
 import { createLocalAIEnricher } from './localai'
 import { createLiteLLMInlineEnricher } from './litellm-inline'
+import { createCLIProxyAPIEnricher } from './cliproxyapi'
+import type { fetchModelsDevData } from '../models-dev-fetcher'
 import { ModelInfoFormat } from '../../types/plugin-config'
 import type { ModelEnricher, ModelEnricherDeferredContext, ModelEnrichmentContext } from '../../core/model-enrichment'
 
 type ModelEnricherFactory = (data: unknown, options?: ModelEnrichmentContext) => ModelEnricher
-type DeferredModelEnricherFactory = (context: ModelEnricherDeferredContext) => ModelEnricher
+type DeferredModelEnricherFactory = (
+  context: ModelEnricherDeferredContext,
+  modelsDevData?: typeof fetchModelsDevData,
+) => ModelEnricher
 
 const MODEL_ENRICHERS: Partial<Record<ModelInfoFormat, ModelEnricherFactory>> = {
   [ModelInfoFormat.ModelsDev]: (data) => createModelsDevEnricher(data),
@@ -28,6 +34,7 @@ const MODEL_ENRICHERS: Partial<Record<ModelInfoFormat, ModelEnricherFactory>> = 
   [ModelInfoFormat.LiteLLMInline]: (data) => createLiteLLMInlineEnricher(data),
   [ModelInfoFormat.AIProxy]: (data) => createAIProxyEnricher(data),
   [ModelInfoFormat.OpenRouter]: (data) => createOpenRouterEnricher(data),
+  [ModelInfoFormat.Otari]: () => createOtariEnricher(),
   [ModelInfoFormat.LocalAI]: (data) => createLocalAIEnricher(data),
 }
 
@@ -40,6 +47,7 @@ const MODEL_ENRICHERS: Partial<Record<ModelInfoFormat, ModelEnricherFactory>> = 
 const DEFERRED_MODEL_ENRICHERS: Partial<Record<ModelInfoFormat, DeferredModelEnricherFactory>> = {
   [ModelInfoFormat.Ollama]: (context) => createOllamaEnricher(context),
   [ModelInfoFormat.Gproxy]: (context) => createGproxyEnricher(context),
+  [ModelInfoFormat.CLIProxyAPI]: createCLIProxyAPIEnricher,
 }
 
 /** Creates the neutral contract used by the shared discovery pipeline. */
@@ -55,8 +63,9 @@ export function createModelEnricher(
 export function createDeferredModelEnricher(
   format: ModelInfoFormat,
   context: ModelEnricherDeferredContext,
+  modelsDevData?: typeof fetchModelsDevData,
 ): ModelEnricher | undefined {
-  return DEFERRED_MODEL_ENRICHERS[format]?.(context)
+  return DEFERRED_MODEL_ENRICHERS[format]?.(context, modelsDevData)
 }
 
 export function isSupportedModelInfoFormat(format: ModelInfoFormat): boolean {

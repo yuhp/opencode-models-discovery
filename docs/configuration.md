@@ -14,7 +14,7 @@ OpenCode v2 uses `plugins` and `providers`. The plugin can be declared directly 
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.0"
+    "opencode-models-discovery@2.6.0"
   ],
   "providers": {
     "my-provider": {
@@ -45,6 +45,14 @@ OpenCode v2 uses `plugins` and `providers`. The plugin can be declared directly 
 
 The V2 options are the same discovery options described below, except that their path starts with `providers.<id>.settings.modelsDiscovery`. V2 defaults the discovery endpoint to `/v1/models`, uses a default request timeout of 5000 ms, and requires `enabled: true` for the provider to participate. When discovery is explicitly enabled, the adapter attempts the configured model-list endpoint regardless of the provider package; the endpoint must return an OpenAI-compatible model-list response. For a provider such as DeepSeek that exposes `/models`, set `"endpoint": "/models"`. Local plugin development should use a directory URL such as `file:///absolute/path/to/opencode-models-discovery/dist`; OpenCode v2 does not accept a direct path to a JavaScript entry file.
 
+### Pruning the OpenCode v2 catalog
+
+Set `providers.<id>.settings.modelsDiscovery.pruneMissing` to `true` to remove source models that do not match a discovered `id` or `modelID` after filtering. The default is `false`. A failed refresh reuses the last successful inventory.
+
+**An empty inventory skips pruning.** For example, if a filter selects two of 23 built-in models, those two remain. If the filter selects none, all 23 remain, even after a successful response. This also protects the catalog when the first request fails.
+
+The plugin applies the same rule to all models it sees, regardless of their origin. Models that OpenCode adds later can still appear. For example, on OpenCode 2.2.5, explicitly configured models were applied after the plugin ran. Enforce access restrictions at the provider.
+
 ### Credentials in OpenCode v2
 
 OpenCode v2 providers do not require a hardcoded `apiKey` in `opencode.json`. You can manage credentials via `/connect`:
@@ -61,6 +69,8 @@ The V2 adapter does not use the V1 persisted disk-cache format or V1 XDG auth-st
 At startup, `cache.ttlSeconds` defaults to `3600` seconds (1 hour). A fresh entry is used without making a provider request. An expired entry younger than `cache.staleTtlSeconds` is used immediately while discovery refreshes it in the background. The stale limit defaults to `86400` seconds (24 hours total since the last successful fetch). Set `staleTtlSeconds: 0` to disable reuse of expired entries. A value at or below `ttlSeconds` also leaves no stale window, including an explicit `ttlSeconds: 86400` with the default stale limit.
 
 If no usable entry exists, discovery waits for up to `modelsDiscovery.timeoutMs` (5000 ms by default). If that time elapses, discovery initially contributes no models for that provider and continues the same request in the background. A successful response updates the current session and, if enabled, the cache. Discovery cancels startup requests still pending after twice `timeoutMs` from the start of the operation. Providers are queried in parallel. Manual and configuration-triggered refreshes continue to wait for discovery to finish.
+
+On a V2 cache hit, Bifrost, vLLM, llama-swap, OmniRoute, OpenRouter, and Otari reapply their inline metadata parsers to the cached model list using the current discovery settings. Formats that use a separate metadata source reuse their saved enrichment results.
 
 ### Hot-reloading and Deleting Settings in OpenCode v2
 
@@ -121,11 +131,10 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.enabled` | `boolean` | Force enable or disable discovery for a single provider |
 | `provider.<name>.options.modelsDiscovery.endpoint` | `string` | Provider-specific models endpoint as an origin-relative path beginning with `/`. Defaults to `/v1/models` |
 | `provider.<name>.options.modelsDiscovery.timeoutMs` | positive finite `number` | Per-request timeout for the provider's models and provider-specific metadata endpoints. Defaults to `3000` |
-| `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL |
-| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, and `"ollama"` |
-| `provider.<name>.options.modelsDiscovery.modelInfoAliases` | `Record<string, string>` | Maps a discovered model id to the models.dev catalog key that describes it, for `"models.dev"` and `"aiproxy"`. Use when a provider exposes renamed or plan-specific ids. Keys and values must be non-empty strings; invalid entries are rejected by the v1 hook validator and ignored by the v2 parser |
+| `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL. For `"cliproxyapi"`, set a same-origin endpoint with `client_version` to fetch the [Codex catalog](#cliproxyapi-model-info) |
+| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, `"otari"`, and `"ollama"` |
+| `provider.<name>.options.modelsDiscovery.modelInfoAliases` | `Record<string, string>` | Maps a discovered model id to the models.dev catalog key that describes it, for `"models.dev"`, `"aiproxy"`, and `"cliproxyapi"`. Use when a provider exposes renamed or plan-specific ids. Keys and values must be non-empty strings; invalid entries are rejected by the v1 hook validator and ignored by the v2 parser |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
-| `provider.<name>.options.modelsDiscovery.pruneMissing` | `boolean` | OpenCode v2 only. Remove models from the provider's catalog when the provider's models endpoint doesn't list them by `id` or `modelID`, including ones excluded by the filters below. The plugin can't tell config-declared models from built-in ones, so any model it sees is pruned the same way; on OpenCode 2.2.5, models declared in `provider.<name>.models` were applied after the plugin and stayed. A failed refresh reuses the last successful list, and nothing is removed until one succeeds. Defaults to `false` |
 | `provider.<name>.options.modelsDiscovery.models.includeRegex` | `string[]` | Shortcut regex allow-list for discovered model ids only |
 | `provider.<name>.options.modelsDiscovery.models.excludeRegex` | `string[]` | Shortcut regex deny-list for discovered model ids only |
 | `provider.<name>.options.modelsDiscovery.models.includeBy` | `{ field: string, equals: string \| number \| boolean \| null }[]` or `{ field: string, match: string }[]` | Allow-list for top-level raw provider model fields |
@@ -362,21 +371,23 @@ Community provider examples live in [`docs/config_example/`](config_example/).
 
 The generic OpenAI-compatible `/v1/models` endpoint only guarantees a small model list shape. Extra metadata such as context limits, tool calling, reasoning, image input, or structured output is provider-specific, so metadata enrichment is opt-in.
 
-The plugin currently supports thirteen model info formats:
+The plugin currently supports the following model info formats:
 
 | Format | Source | Requires `modelInfoEndpoint` | Notes |
 |--------|--------|------------------------------|-------|
 | `"aiproxy"` | AIProxy's discovered `/models` entries plus models.dev | No | Maps inline AIProxy limits, pricing, and declared effort tiers; models.dev supplies general metadata |
 | `"bifrost"` | Fields in Bifrost's `/v1/models` response | No | Reads Bifrost inline limits, modalities, and base pricing when present |
+| `"cliproxyapi"` | CLIProxyAPI's Codex catalog and models.dev | For the Codex catalog | Uses the normal model list for discovery. Reads declared limits and efforts from exact catalog matches and uses models.dev for fallback metadata |
 | `"gproxy"` | Fields in GPROXY's `/v1/models` response and optional catalog endpoint | No | Reads inline limits, modalities, tool parameters, and reasoning levels; optionally supplements missing fields via a single `modelInfoEndpoint` request |
 | `"litellm"` | Provider-specific model info endpoint | No | Uses `/v1/model/info` by default; set `modelInfoEndpoint` to override it |
 | `"litellm-inline"` | LiteLLM's `/v1/model/info` plus the inline `/v1/models` fields | No | Uses `/v1/model/info` by default; adds modalities and capability flags from the model-info entry while inline `mode` and `max_input_tokens`/`max_output_tokens` take precedence |
 | `"models.dev"` | `https://models.dev/models.json` | No | Uses the public models.dev metadata index; supplements reasoning variants from `api.json`; limits advertised inline by the provider take precedence |
 | `"vllm"` | Fields in the provider's `/v1/models` response | No | Reads vLLM-style `max_model_len` when present |
 | `"lmstudio"` | LM Studio 0.4.0+ `/api/v1/models` inventory | No | Uses `/api/v1/models` by default; set `modelInfoEndpoint` for another path |
-| `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, and function-calling metadata when present |
+| `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, function-calling, and reasoning-effort metadata when present |
 | `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads inline limits (`context_length`, falling back to the `max_input_tokens` window), modalities, and capabilities when present; skips non-`chat` `mode` entries when `filterNonChat` is enabled |
 | `"openrouter"` | Fields in OpenRouter's `/v1/models` response | No | Reads OpenRouter inline limits, modalities, pricing, capabilities, and reasoning metadata when present |
+| `"otari"` | Fields in Otari's `/api/v1/models` response | No | Reads token limits, base token and cache prices, modalities, tools, and reasoning efforts |
 | `"ollama"` | Ollama's `/api/show` per-model endpoint | No | Uses `/api/show` by default; makes one POST per discovered model id; set `modelInfoEndpoint` for another path or a proxy URL |
 | `"localai"` | LocalAI's `/v1/models/capabilities` listing | No | Uses `/v1/models/capabilities` by default; reads `context_size`, declared modalities, and `chat`/`vision`/`tools`/`thinking` capability flags; set `modelInfoEndpoint` for another path |
 
@@ -459,6 +470,14 @@ Use `modelInfoFormat: "llama-swap"` for a [llama-swap](https://github.com/mostly
 
 For each discovered model, the plugin resolves `limit.context` from the positive values in `context_length` and `meta.n_ctx`. When both are present, it uses the smaller value as the effective context window: `context_length` may describe the model's declared or configured maximum, while `meta.n_ctx` may describe the context allocated by the loaded llama.cpp instance. This avoids advertising a context window larger than either value. When only one is present, that value is used; when neither is valid, the context limit remains unset. Because llama-swap does not always report a distinct output limit, the plugin resolves a safe default output limit bounded by the context window and capped at OpenCode's default 32,000 output tokens. Optional `meta.llamaswap.max_input_tokens` and `meta.llamaswap.max_output_tokens` values override the corresponding limits when present. It maps `architecture.input_modalities` and `architecture.output_modalities` to lower-case OpenCode modalities, and maps `capabilities.function_calling` or a `tools` entry in `supported_parameters` to `tool_call`. When `smartModelName: true` is set, a non-empty llama-swap `name` becomes the display name. Missing or malformed metadata is left unset.
 
+The plugin also reads reasoning-effort metadata from `meta.llamaswap.reasoning`. llama-swap passes a model's `metadata` block through to this location unchanged, so a `metadata.reasoning` entry in the llama-swap config becomes the source of truth for reasoning discovery. The block supports three fields:
+
+- `supported: false` marks the model as not supporting reasoning. The plugin suppresses generated variants for that model.
+- `efforts` is a list of reasoning-effort levels, for example `["low", "medium", "high", "xhigh"]`. The plugin builds one model variant per level and sends the selected level as `reasoningEffort` on each request.
+- `default` records the level the model uses when no variant is selected. The plugin does not send this field; the server applies its own default.
+
+Effort names are case-sensitive; non-string and blank entries are ignored. With `supported: true`, a missing or malformed list leaves V2's default effort choices available. An explicit `efforts: []` keeps reasoning enabled but publishes no effort choices. See the [llama-swap configuration example](./config_example/llama-swap.md) for a complete setup.
+
 ### OmniRoute Model Info
 
 Use `modelInfoFormat: "omniroute"` for an [OmniRoute](https://github.com/diegosouzapw/OmniRoute) provider. It reads OmniRoute's documented inline metadata from the same `/v1/models` response and does not make another metadata request.
@@ -514,9 +533,39 @@ Use `modelInfoFormat: "openrouter"` for an [OpenRouter](https://openrouter.ai/) 
 
 For each discovered model, the plugin maps `context_length` and `top_provider.max_completion_tokens` to context and output limits, `architecture` modalities to OpenCode modalities, and OpenRouter's prompt/completion and cache pricing to per-million-token costs. It maps `supported_parameters` entries for tools and temperature, and converts `reasoning.supported_efforts` into reasoning variants. A non-empty `name` is used as the display name when `smartModelName` is enabled. Missing or malformed metadata is left unset without preventing discovery.
 
+### Otari Model Info
+
+Use `modelInfoFormat: "otari"` with the [Otari gateway](https://otari.ai/). Set the discovery endpoint explicitly because the hosted catalog lives at `/api/v1/models`. The plugin reads metadata from that same response.
+
+```jsonc
+{
+  "providers": {
+    "otari": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://api.otari.ai/api/v1",
+        "apiKey": "{env:OTARI_API_KEY}",
+        "modelsDiscovery": {
+          "enabled": true,
+          "endpoint": "/api/v1/models",
+          "modelInfoFormat": "otari",
+          "smartModelName": true
+        }
+      }
+    }
+  }
+}
+```
+
+Otari supplies `context_window` and `max_output_tokens`. Remove any manual `limit` or `cost` overrides for models that should follow the catalog. The `pricing` fields already use prices per million tokens. OpenCode estimates costs from base input, output, cache read, and cache write rates. Conditional multipliers and pricing tiers can change the final charge.
+
+With `filterNonChat` enabled, the plugin skips models with a nonempty `type` other than `chat`. Models without a type remain available. Models marked `private_only` require an encrypted relay and are always skipped.
+
+When Otari lists `supported_parameters`, the plugin enables tool calling only for models that advertise `tools` or `tool_choice`. It offers reasoning levels only when Otari lists them in `reasoning.supported_efforts`.
+
 ### Bifrost Model Info
 
-Use `modelInfoFormat: "bifrost"` for a Bifrost AI Gateway provider. It reads Bifrost's documented inline metadata from the same `/v1/models` response and does not make another metadata request.
+Use `modelInfoFormat: "bifrost"` for a Bifrost AI Gateway provider. It reads inline metadata from the same `/v1/models` response and does not make another metadata request. For the context window, it uses the smallest positive, finite value reported in `context_length` or `max_context_length`.
 
 ```jsonc
 {
@@ -535,11 +584,40 @@ Use `modelInfoFormat: "bifrost"` for a Bifrost AI Gateway provider. It reads Bif
 }
 ```
 
-For each discovered model, the plugin maps Bifrost's reported `context_length`, `max_input_tokens`, and `max_output_tokens` to `limit.context`, `limit.input`, and `limit.output` when context is available. It maps `architecture.input_modalities` and `architecture.output_modalities` to lower-case OpenCode modalities, translating Bifrost's `SPEECH` value to `audio` and ignoring unsupported values. Bifrost's `pricing.prompt` and `pricing.completion` are USD per-token rates; the plugin converts them to OpenCode's USD per-million-token `cost.input` and `cost.output` values. Costs are added only when both rates are available.
+For each discovered model, the plugin maps Bifrost's reported `context_length`, `max_input_tokens`, and `max_output_tokens` to `limit.context`, `limit.input`, and `limit.output`. V2 preserves reported input and output limits even when context is missing; V1 requires context to emit limits. The plugin maps `architecture.input_modalities` and `architecture.output_modalities` to lower-case OpenCode modalities, translating Bifrost's `SPEECH` value to `audio` and ignoring unsupported values. Bifrost's `pricing.prompt` and `pricing.completion` are USD per-token rates; the plugin converts them to OpenCode's USD per-million-token `cost.input` and `cost.output` values. Costs are added only when both rates are available.
 
 When Bifrost reports reasoning metadata with `reasoning.supported_efforts`, the plugin maps recognized efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`) to OpenCode reasoning variants and marks the model as reasoning-capable. Other pricing fields, scoped pricing overrides, and tiered pricing are not represented by this format.
 
 When `smartModelName: true` is set for the provider, Bifrost's `normalized_name` is used when it is available. Missing or malformed fields are left unset. The normal unpaginated Bifrost `/v1/models` request returns the complete aggregated list; avoid configuring a `page_size` unless you intentionally want a paged subset.
+
+### CLIProxyAPI Model Info
+
+Set `modelInfoFormat: "cliproxyapi"` for a CLIProxyAPI provider. The ordinary `/v1/models` response still determines which models are discovered. Set a same-origin `modelInfoEndpoint` with an explicit Codex `client_version` to request the supplemental catalog. Keep the regular discovery `endpoint` unversioned.
+
+```jsonc
+{
+  "providers": {
+    "cliproxyapi": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8317/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "cliproxyapi",
+          "modelInfoEndpoint": "/v1/models?client_version=0.171.0"
+        }
+      }
+    }
+  }
+}
+```
+
+The example selects a [Codex client version](https://github.com/openai/codex/releases/tag/rust-v0.171.0) that supports the extended effort levels. CLIProxyAPI can return different levels based on this version. The catalog request uses the provider's authorization and does not follow redirects.
+
+- A catalog row supplements a discovered model only when its `slug` exactly matches the model id and is unique in the catalog. Catalog-only models are ignored.
+- `context_window` (or `max_context_window` when absent or invalid) supplies context; `max_tokens` supplies the output limit. The normal model list and models.dev supply fallback limits. The existing V2 defaults apply when no source reports a field.
+- An advertised `supported_reasoning_levels` list supplies reasoning choices. An empty list suppresses generated choices. The `ultra` variant uses the catalog's corresponding wire effort; it does not enable Codex's multi-agent mode.
+- If the catalog is not configured or is unavailable, enrichment continues from the regular model list and models.dev. `modelInfoAliases` affects only the models.dev lookup. The models.dev request does not use the provider key.
 
 ### GPROXY Model Info
 
@@ -843,9 +921,9 @@ Some endpoints expose models under ids the catalog does not use. Kimi Code, for 
 
 Alias rules:
 
-- Aliases apply to `"models.dev"` and to `"aiproxy"` (which composes models.dev metadata); provider-specific formats ignore them.
+- Aliases apply to models.dev lookups in `"models.dev"`, `"aiproxy"`, and `"cliproxyapi"`. They do not change how CLIProxyAPI Codex catalog slugs are matched.
 - Keys match the discovered id exactly, then the id with any `:tag` suffix removed (Ollama-style tags).
-- An alias replaces the lookup. If the aliased key is not in the catalog, the model stays unenriched; the plugin does not fall back to matching the original id, which could silently select a different model. Limits advertised inline by the provider still take precedence.
+- An alias replaces the models.dev lookup. If the aliased key has no match, the plugin does not retry with the original id, which could silently select a different model. Metadata from the provider is still used when available.
 - On OpenCode v2, changing the alias map invalidates cached enrichments for that provider on the next refresh.
 
 For providers with custom metadata paths or non-standard behavior:
@@ -876,7 +954,7 @@ For providers with custom metadata paths or non-standard behavior:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.0"
+    "opencode-models-discovery@2.6.0"
   ],
   "providers": {
     "lmstudio": {
@@ -925,7 +1003,7 @@ In this example:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.4.0"
+    "opencode-models-discovery@2.6.0"
   ],
   "providers": {
     "ollama": {

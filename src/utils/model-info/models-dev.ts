@@ -1,6 +1,6 @@
 import { lookupModelsDevData, type ModelsDevModel } from '../models-dev-fetcher'
 import type { ModelEnricher, ModelEnrichmentContext } from '../../core/model-enrichment'
-import { createModelLimits, type DiscoveredRawModel } from '../../core/model-types'
+import { createModelLimits, type DiscoveredRawModel, type ModelLimitDraft } from '../../core/model-types'
 
 function hasUsableNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -28,17 +28,24 @@ function advertisedProviderLimits(model: DiscoveredRawModel): { context?: number
   }
 }
 
-export function createModelsDevEnricher(data: unknown): ModelEnricher {
+export function createModelsDevEnricher(
+  data: unknown,
+  mapLimits?: (model: DiscoveredRawModel, declared: ModelLimitDraft) => ModelLimitDraft | undefined,
+): ModelEnricher {
   const cache = data instanceof Map ? data as Map<string, ModelsDevModel> : new Map<string, ModelsDevModel>()
   return {
     enrich(model, context: ModelEnrichmentContext) {
       const info = lookupModelsDevData(model.id, cache, context.modelInfoAliases)
       const advertised = advertisedProviderLimits(model)
       const infoContext = hasUsableNumber(info?.limit?.context) ? info?.limit?.context : info?.limit?.input
-      const contextLimit = advertised?.context ?? infoContext
-      const limits = hasUsableNumber(contextLimit)
-        ? createModelLimits(contextLimit, advertised?.output ?? info?.limit?.output, info?.limit?.input)
-        : undefined
+      const declared = {
+        context: advertised?.context ?? infoContext,
+        output: advertised?.output ?? info?.limit?.output,
+        input: info?.limit?.input,
+      }
+      const limits = mapLimits
+        ? mapLimits(model, declared)
+        : createModelLimits(declared.context, declared.output, declared.input)
       return {
         metadataName: info?.name,
         ...(limits ? { limit: limits } : {}),

@@ -35,18 +35,49 @@ function providerList(value: unknown): ListedProvider[] {
   })
 }
 
-async function configuredProviders(ctx: Plugin.Context): Promise<{
+// OpenCode 2.6 forwards unknown provider settings to the model API. Keep the
+// discovery options private and discard removed entries on every catalog rebuild.
+function registerDiscoveryFilter(
+  registry: Plugin.Context["provider"],
+  capturedOptions: Map<string, unknown>,
+) {
+  return registry.transform((editor) => {
+    capturedOptions.clear()
+    for (const { provider } of editor.list()) {
+      const options = provider.settings?.modelsDiscovery
+      if (options === undefined) continue
+
+      capturedOptions.set(provider.id, options)
+      editor.update(provider.id, (draft) => {
+        delete draft.settings?.modelsDiscovery
+      })
+    }
+  })
+}
+
+async function configuredProviders(
+  ctx: Plugin.Context,
+  capturedOptions: ReadonlyMap<string, unknown>,
+): Promise<{
+  hasDiscoverySettings: boolean
   providers: ConfiguredProvider[]
   discovery: Map<string, ProviderDiscoveryOptions>
 }> {
   const fromList = (listed: ListedProvider[]) => {
     const providers: ConfiguredProvider[] = []
     const discovery = new Map<string, ProviderDiscoveryOptions>()
+    let hasDiscoverySettings = false
+
     for (const entry of listed) {
-      if (typeof entry.id !== "string" || typeof entry.package !== "string") continue
       if (!entry.settings || typeof entry.settings !== "object" || Array.isArray(entry.settings)) continue
       const settings = entry.settings as Record<string, unknown>
-      const parsed = parseProviderDiscoveryOptions(settings.modelsDiscovery)
+      if (settings.modelsDiscovery !== undefined) hasDiscoverySettings = true
+
+      if (typeof entry.id !== "string" || typeof entry.package !== "string") continue
+      const options = settings.modelsDiscovery === undefined
+        ? capturedOptions.get(entry.id)
+        : settings.modelsDiscovery
+      const parsed = parseProviderDiscoveryOptions(options)
       if (!parsed) continue
       providers.push({
         id: entry.id,
@@ -57,22 +88,22 @@ async function configuredProviders(ctx: Plugin.Context): Promise<{
       })
       discovery.set(entry.id, parsed)
     }
-    return { providers, discovery }
+    return { providers, discovery, hasDiscoverySettings }
   }
 
   const listInput = ctx.location ? { location: ctx.location } : undefined
   try {
     let configured = fromList(providerList(await ctx.provider.list(listInput as never)))
-    if (configured.providers.length === 0) {
+    if (!configured.hasDiscoverySettings && configured.providers.length === 0) {
       await ctx.provider.reload()
       configured = fromList(providerList(await ctx.provider.list(listInput as never)))
     }
-    if (configured.providers.length > 0) return configured
+    return configured
   } catch {
     // Provider listing is unavailable; discovery remains inactive for this setup.
   }
 
-  return { providers: [], discovery: new Map() }
+  return { providers: [], discovery: new Map(), hasDiscoverySettings: false }
 }
 
 async function resolveProviderCredentials(ctx: Plugin.Context, providers: readonly CatalogProvider[]): Promise<CatalogProvider[]> {
@@ -85,6 +116,8 @@ async function resolveProviderCredentials(ctx: Plugin.Context, providers: readon
 export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   const providers: ConfiguredProvider[] = []
   const discovery = new Map<string, ProviderDiscoveryOptions>()
+  const capturedOptions = new Map<string, unknown>()
+  let filterRegistration: ReturnType<typeof registerDiscoveryFilter> | undefined
   const controller = createProviderController(ctx, providers, integrationID)
   let baselineInventory: Inventory = new Map()
   let transformsRegistration: Promise<void> | undefined
@@ -163,7 +196,15 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   // transform. Read-only RPCs must keep resolved credentials intact while
   // startup discovery is still publishing results.
   const syncConfiguredProviders = async (): Promise<boolean> => {
-    const configured = await configuredProviders(ctx)
+    const configured = await configuredProviders(ctx, capturedOptions)
+
+    // The host applies config after the catalog transform. Append the filter only
+    // once the settings are visible, even when discovery is explicitly disabled.
+    if (configured.hasDiscoverySettings) {
+      filterRegistration ??= registerDiscoveryFilter(ctx.provider, capturedOptions)
+      await filterRegistration
+    }
+
     providers.splice(0, providers.length, ...configured.providers)
     discovery.clear()
     for (const [id, options] of configured.discovery) discovery.set(id, options)
@@ -387,7 +428,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     rpcRegistration = await ctx.rpc.register(DiscoveryRpcDefinition, {
       status: async (rawInput) => {
         const input = rawInput as DiscoveryStatusInput | undefined
-        const configured = await configuredProviders(ctx)
+        const configured = await configuredProviders(ctx, capturedOptions)
         const reports = await collectStatus(input, configured)
         const overrides = await listModelOverrides(ctx.storage, input?.providerID)
         const overrideByModel = new Map(overrides.map((override) => [`${override.providerID}:${override.modelID}`, override]))
@@ -454,7 +495,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
       },
       cacheInspect: async (rawInput) => {
         const input = rawInput as { readonly providerID?: string } | undefined
-        const configured = await configuredProviders(ctx)
+        const configured = await configuredProviders(ctx, capturedOptions)
         const storageBackend = ctx.storage ? createV2StorageCache(ctx.storage) : undefined
         const targetProviders = input?.providerID
           ? configured.providers.filter((p) => p.id === input.providerID)

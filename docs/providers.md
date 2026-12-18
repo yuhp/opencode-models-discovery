@@ -16,7 +16,7 @@ The plugin supports any OpenAI-compatible provider. Common examples:
 | FastChat (Vicuna) | 8001 | Multi-model serving | `@ai-sdk/openai-compatible` |
 | vLLM | 8000 | High-performance inference | `@ai-sdk/openai-compatible` |
 | DeepSeek | Cloud | OpenAI-compatible API with `/models` discovery endpoint | `@ai-sdk/openai-compatible` |
-| CLIProxyAPI | 8317 | LLM proxy server | `@ai-sdk/anthropic` with `/v1` backend and `@ai-sdk/openai-compatible` |
+| [CLIProxyAPI](configuration.md#cliproxyapi-model-info) | 8317 | LLM proxy server | `@ai-sdk/anthropic` with `/v1` backend and `@ai-sdk/openai-compatible` |
 
 ## Anthropic API with Custom Backend (OpenCode v1)
 

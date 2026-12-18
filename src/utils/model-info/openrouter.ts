@@ -1,5 +1,5 @@
 import type { ModelEnricher } from '../../core/model-enrichment'
-import { createModelLimits } from '../../core/model-types'
+import { createModelLimits, type DiscoveredRawModel } from '../../core/model-types'
 
 const SUPPORTED_MODALITIES = new Set(['text', 'audio', 'image', 'video', 'pdf'])
 const SUPPORTED_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
@@ -52,15 +52,47 @@ function reasoningVariants(value: unknown): Record<string, { reasoningEffort: st
   return Object.keys(variants).length > 0 ? variants : undefined
 }
 
+export function openRouterCapabilities(model: DiscoveredRawModel) {
+  const result: Record<string, unknown> = {}
+  const name = model.name
+  if (typeof name === 'string' && name.trim().length > 0) {
+    result.metadataName = name.trim()
+  }
+
+  const architecture = record(model.architecture)
+  const inputModalities = modalities(architecture?.input_modalities)
+  const outputModalities = modalities(architecture?.output_modalities)
+  if (inputModalities || outputModalities) {
+    result.modalities = {
+      ...(inputModalities ? { input: inputModalities } : {}),
+      ...(outputModalities ? { output: outputModalities } : {}),
+    }
+  }
+
+  const supportedParameters = Array.isArray(model.supported_parameters)
+    ? model.supported_parameters.filter((item): item is string => typeof item === 'string')
+    : []
+  if (supportedParameters.includes('tools') || supportedParameters.includes('tool_choice')) {
+    result.toolCall = true
+  }
+  if (supportedParameters.length > 0) {
+    result.temperature = supportedParameters.includes('temperature')
+  }
+
+  const reasoning = record(model.reasoning)
+  const variants = reasoningVariants(reasoning)
+  if (variants) result.variants = variants
+  if (reasoning?.mandatory === true || reasoning?.default_enabled === true || variants) {
+    result.reasoning = true
+  }
+
+  return result
+}
+
 export function createOpenRouterEnricher(_data: unknown): ModelEnricher {
   return {
     enrich(model) {
-      const result: Record<string, unknown> = {}
-      const name = model.name
-      if (typeof name === 'string' && name.trim().length > 0) {
-        result.metadataName = name.trim()
-      }
-
+      const result = openRouterCapabilities(model)
       const context = usableNumber(model.context_length) ? model.context_length : undefined
       const topProvider = record(model.top_provider)
       const output = usableNumber(topProvider?.max_completion_tokens)
@@ -68,16 +100,6 @@ export function createOpenRouterEnricher(_data: unknown): ModelEnricher {
         : undefined
       if (context) {
         result.limit = createModelLimits(context, output)
-      }
-
-      const architecture = record(model.architecture)
-      const inputModalities = modalities(architecture?.input_modalities)
-      const outputModalities = modalities(architecture?.output_modalities)
-      if (inputModalities || outputModalities) {
-        result.modalities = {
-          ...(inputModalities ? { input: inputModalities } : {}),
-          ...(outputModalities ? { output: outputModalities } : {}),
-        }
       }
 
       const pricing = record(model.pricing)
@@ -92,23 +114,6 @@ export function createOpenRouterEnricher(_data: unknown): ModelEnricher {
           ...(cacheRead !== undefined ? { cache_read: cacheRead } : {}),
           ...(cacheWrite !== undefined ? { cache_write: cacheWrite } : {}),
         }
-      }
-
-      const supportedParameters = Array.isArray(model.supported_parameters)
-        ? model.supported_parameters.filter((item): item is string => typeof item === 'string')
-        : []
-      if (supportedParameters.includes('tools') || supportedParameters.includes('tool_choice')) {
-        result.toolCall = true
-      }
-      if (supportedParameters.length > 0) {
-        result.temperature = supportedParameters.includes('temperature')
-      }
-
-      const reasoning = record(model.reasoning)
-      const variants = reasoningVariants(reasoning)
-      if (variants) result.variants = variants
-      if (reasoning?.mandatory === true || reasoning?.default_enabled === true || variants) {
-        result.reasoning = true
       }
 
       return result

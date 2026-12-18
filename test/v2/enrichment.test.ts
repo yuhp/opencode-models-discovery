@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+import { createDiscoveryCacheEntry, discoveryCacheKey, writeDiscoveryCache, type JsonValue } from "../../src/core/discovery-cache.js"
 import { discoverInventory } from "../../src/v2/discovery.js"
 import { parseProviderDiscoveryOptions } from "../../src/v2/provider-config.js"
 import { ModelInfoFormat } from "../../src/types/plugin-config.js"
@@ -41,6 +42,97 @@ describe("V2 provider discovery with metadata enrichment", () => {
     expect(model?.limit.output).toBe(8_192)
     expect(model?.capabilities.input).toContain("image")
     expect((model as any).reasoning).toBe(true)
+  })
+
+  it("preserves Bifrost limits reported without context, including in a pre-upgrade cache", async () => {
+    const provider = {
+      id: "local",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: "http://127.0.0.1:1234/v1" },
+    }
+    const options = new Map([
+      [provider.id, parseProviderDiscoveryOptions({
+        enabled: true,
+        modelInfoFormat: ModelInfoFormat.Bifrost,
+        cache: { enabled: true },
+      })!],
+    ])
+    const rawModels = [
+      { id: "nvidia_nim/meta/muse-glimmer-30b", max_output_tokens: 16_384 },
+      { id: "bifrost-input-only", max_input_tokens: 64_000 },
+      { id: "bifrost-small-context", context_length: 8_000, max_output_tokens: 16_384 },
+    ]
+    const fetcher = vi.fn(async () => Response.json({ data: rawModels }))
+    const cache = new Map<string, JsonValue>()
+    const storage = {
+      get: async (key: string) => cache.get(key),
+      set: async (key: string, value: JsonValue) => { cache.set(key, value) },
+    }
+
+    await writeDiscoveryCache(storage, discoveryCacheKey("opencode.models-discovery.v2", provider.id), createDiscoveryCacheEntry({
+      providerID: provider.id,
+      baseURL: provider.settings.baseURL,
+      endpoint: "/v1/models",
+      modelInfoFormat: ModelInfoFormat.Bifrost,
+    }, rawModels, {
+      "nvidia_nim/meta/muse-glimmer-30b": {},
+      "bifrost-input-only": {},
+      "bifrost-small-context": { limit: { context: 8_000, output: 16_384 } },
+    }))
+
+    const upgraded = await discoverInventory([provider], options, fetcher, storage)
+    expect(fetcher).not.toHaveBeenCalled()
+
+    const refreshed = await discoverInventory([provider], options, fetcher, storage, { force: true })
+    const cached = await discoverInventory([provider], options, fetcher, storage)
+
+    const models = upgraded.get(provider.id)
+    expect(models?.get("nvidia_nim/meta/muse-glimmer-30b")?.limit).toEqual({ context: 200_000, output: 16_384 })
+    expect(models?.get("bifrost-input-only")?.limit).toEqual({ context: 200_000, input: 64_000, output: 32_000 })
+    expect(models?.get("bifrost-small-context")?.limit).toEqual({ context: 8_000, output: 8_000 })
+    expect(refreshed).toEqual(upgraded)
+    expect(cached).toEqual(refreshed)
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
+
+  it("uses current OmniRoute filters and metadata on a cache hit", async () => {
+    const provider = {
+      id: "local",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: "http://127.0.0.1:1234/v1" },
+    }
+    const options = (filterNonChat: boolean) => new Map([
+      [provider.id, parseProviderDiscoveryOptions({
+        enabled: true,
+        filterNonChat,
+        modelInfoFormat: ModelInfoFormat.OmniRoute,
+        cache: { enabled: true },
+      })!],
+    ])
+    const fetcher = vi.fn(async () => Response.json({
+      data: [{ id: "ranker", mode: "rerank", context_length: 8_192, input_modalities: ["text", "image"] }],
+    }))
+    const cache = new Map<string, JsonValue>()
+    const storage = {
+      get: async (key: string) => cache.get(key),
+      set: async (key: string, value: JsonValue) => { cache.set(key, value) },
+    }
+
+    const filtered = await discoverInventory([provider], options(true), fetcher, storage)
+    expect(filtered.get(provider.id)?.has("ranker")).toBe(false)
+
+    const cached = await discoverInventory([provider], options(false), fetcher, storage)
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(cached.get(provider.id)?.get("ranker")).toMatchObject({
+      limit: { context: 8_192 },
+      capabilities: { input: ["text", "image"] },
+    })
+
+    const refreshed = await discoverInventory([provider], options(false), fetcher, storage, { force: true })
+    const filteredAgain = await discoverInventory([provider], options(true), fetcher, storage)
+    expect(cached).toEqual(refreshed)
+    expect(filteredAgain).toEqual(filtered)
+    expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
   it("enriches Gproxy Codex-channel models inline without a second catalog request", async () => {
