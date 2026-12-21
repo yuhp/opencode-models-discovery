@@ -55,6 +55,19 @@ function registerDiscoveryFilter(
   })
 }
 
+async function hasExposedDiscoverySettings(ctx: Plugin.Context): Promise<boolean> {
+  const listInput = ctx.location ? { location: ctx.location } : undefined
+  try {
+    for (const entry of providerList(await ctx.provider.list(listInput as never))) {
+      if (!entry.settings || typeof entry.settings !== "object" || Array.isArray(entry.settings)) continue
+      if ((entry.settings as Record<string, unknown>).modelsDiscovery !== undefined) return true
+    }
+  } catch {
+    // Ignore transient listing failures during host reloads.
+  }
+  return false
+}
+
 async function configuredProviders(
   ctx: Plugin.Context,
   capturedOptions: ReadonlyMap<string, unknown>,
@@ -154,14 +167,26 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     await transformsRegistration
   }
 
+  const reappendDiscoveryFilter = async (): Promise<void> => {
+    if (filterRegistration) {
+      const existing = await filterRegistration
+      if (typeof existing?.dispose !== "function") return
+      filterRegistration = undefined
+      await existing.dispose()
+    }
+    const next = registerDiscoveryFilter(ctx.provider, capturedOptions)
+    filterRegistration = next
+    await next
+  }
+
   const syncConfiguredProviders = async (): Promise<boolean> => {
     const configured = await configuredProviders(ctx, capturedOptions)
 
-    // The host applies config after the catalog transform. Append the filter only
-    // once the settings are visible, even when discovery is explicitly disabled.
+    // The host applies config after the catalog transform. Append (or re-append after a
+    // partial plugin reload of opencode.config.provider) whenever settings are visible,
+    // even when discovery is explicitly disabled.
     if (configured.hasDiscoverySettings) {
-      filterRegistration ??= registerDiscoveryFilter(ctx.provider, capturedOptions)
-      await filterRegistration
+      await reappendDiscoveryFilter()
     }
 
     providers.splice(0, providers.length, ...configured.providers)
@@ -259,6 +284,32 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         if (reloadProviderConfig) await ctx.provider.reload()
         await syncConfiguredProviders()
         return await refreshInventoryInternal(runForce, options)
+      } finally {
+        activeRefresh = undefined
+      }
+    })()
+    return activeRefresh
+  }
+
+  const reconcileExposedDiscoverySettings = (
+    options?: { readonly emitEvents?: boolean },
+  ): Promise<RefreshResult> => {
+    if (activeRefresh) {
+      return activeRefresh.then(() => reconcileExposedDiscoverySettings(options))
+    }
+    activeRefresh = (async () => {
+      try {
+        await syncConfiguredProviders()
+        const currentInventory = controller.getInventory()
+        if (providers.some((provider) => !currentInventory.has(provider.id))) {
+          return await refreshInventoryInternal(false, options)
+        }
+        const status = controller.status()
+        return {
+          providers: status.providers,
+          models: status.models,
+          failures: [...providerFailures.values()],
+        }
       } finally {
         activeRefresh = undefined
       }
@@ -533,6 +584,20 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
             // registry. Reload the registry first so provider.list() observes the
             // new state before rebuilding the discovery inventory.
             await refreshFromCurrentConfig(undefined, true, { emitEvents: true })
+          } catch {
+            if (!abort.signal.aborted) {
+              // should not happen, but if it does, we don't want to crash the plugin
+            }
+          }
+        } else if (event.type === "provider.updated" || event.type === "plugin.updated") {
+          try {
+            // Partial plugin reloads can restart opencode.config.provider while keeping this
+            // plugin alive, appending the host config transform after our filter. Re-append
+            // the filter (and restore any transiently dropped inventory) only when raw
+            // modelsDiscovery leaks back into provider.list().
+            if (await hasExposedDiscoverySettings(ctx)) {
+              await reconcileExposedDiscoverySettings({ emitEvents: true })
+            }
           } catch {
             if (!abort.signal.aborted) {
               // should not happen, but if it does, we don't want to crash the plugin

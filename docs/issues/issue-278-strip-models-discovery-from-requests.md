@@ -2,7 +2,7 @@
 
 ## Status
 
-- Tracking issue: [#278](https://github.com/yuhp/opencode-models-discovery/issues/278) (Closed)
+- Tracking issue: [#278](https://github.com/yuhp/opencode-models-discovery/issues/278) (Closed), follow-up partial-reload edge case [#284](https://github.com/yuhp/opencode-models-discovery/issues/284)
 - Fix PR: [#279](https://github.com/yuhp/opencode-models-discovery/pull/279) (Merged in `v2.6.0`)
 - Upstream trigger: OpenCode `v2.6.0` ([`anomalyco/opencode#69839`](https://github.com/anomalyco/opencode/pull/69839))
 - Related architecture note: [`opencode-v2-settings-merge-on-reload.md`](./opencode-v2-settings-merge-on-reload.md)
@@ -119,3 +119,42 @@ Verified in an isolated Linux x64 OpenCode `v2.6.0` environment against a local 
 | Hot-reload deleting sub-keys (`endpoint`, `smartModelName`) inside `modelsDiscovery` | — | ✅ Reverts immediately to defaults (`/v1/models`); no stale sub-keys |
 | Hot-reload deleting `modelsDiscovery` and `service_tier` completely | — | ✅ Injected models cleared; static model requests contain neither deleted key |
 | Adding `modelsDiscovery` via hot-reload after starting without any discovery config | — | ✅ Late filter registration activates; models discovered and `modelsDiscovery` omitted from requests |
+
+## Follow-Up: Partial Plugin Reload Ordering (Issue #284)
+
+### How Partial Plugin Reload Flips Transform Order
+
+OpenCode's plugin supervisor (`packages/core/src/plugin.ts`) activates plugins in an index-aligned array (`internal.pre` → external user plugins → `internal.post`, which includes `opencode.config.provider`). When a plugin located **after** `opencode.models-discovery` changes revision (for example, a local bridge plugin rewriting its files with a new `mtime`, or a later plugin being added, updated, or edited), OpenCode keeps the unchanged prefix (`opencode.models-discovery`) alive and restarts only the changed suffix — **including `opencode.config.provider`**.
+
+Closing `opencode.config.provider`'s scope removes its previous `provider.transform` at `[3]`, and reloading `opencode.config.provider` appends a fresh `provider.transform` at `[5]` (**after** our surviving `registerDiscoveryFilter` at `[4]`):
+
+```text
+[1] internal.pre → [2] controller.transform → [4] surviving registerDiscoveryFilter → [5] reloaded ConfigProviderPlugin
+```
+
+In `v2.6.0`, two failure modes followed:
+
+1. **`HTTP 400` returned permanently until service restart**: `[4]` ran before `[5]`, clearing `capturedOptions` and deleting nothing, while `[5]` re-injected `settings.modelsDiscovery` afterward. Manual `/models-discovery-refresh` did not recover because `filterRegistration ??=` kept the stale registration at `[4]`.
+2. **Intermittent missing models during reload**: Inside `Plugin.activate`'s `State.batch`, `opencode.config.provider` is closed before preceding changed plugins finish their async `setup()`. A concurrent event-triggered refresh landing inside that window saw `0` configured discovery providers and replaced `controller` inventory with an empty `Map`, with no post-reload listener recovering the inventory once `opencode.config.provider` finished loading.
+
+### Self-Healing Re-Append & Loop Safety
+
+1. **`dispose()` and re-append when `settings.modelsDiscovery` is exposed**:
+   Whenever `configured.hasDiscoverySettings` is `true` (meaning raw `settings.modelsDiscovery !== undefined` is visible in `ctx.provider.list()`), `reappendDiscoveryFilter()` disposes the existing `filterRegistration` (`await existing.dispose()`) and registers a new `registerDiscoveryFilter`, moving it back behind the reloaded `ConfigProviderPlugin` (`[1] → [2] → [5] → [6]`).
+2. **Zero-churn reconciliation on `provider.updated` / `plugin.updated`**:
+   - Note that for local server plugins without GUI manifests, `Plugin.Event.Updated` (`plugin.updated`) is deduplicated by `State.changes` because `Plugin.Info` omits `mtime`, whereas `provider.updated` is always emitted when `ConfigProviderPlugin` reloads and alters `Provider.Snapshot`.
+   - On `provider.updated` / `plugin.updated`, `hasExposedDiscoverySettings(ctx)` checks `ctx.provider.list()` without reloading or fetching. When `settings.modelsDiscovery` is already stripped (`undefined`), it exits immediately as a no-op.
+   - When `settings.modelsDiscovery` is exposed, `reconcileExposedDiscoverySettings()` serializes through `activeRefresh`, re-appends `registerDiscoveryFilter`, skips `/v1/models` network fetches if every configured provider still has its inventory in `controller.getInventory()`, and re-runs `refreshInventoryInternal()` only if a provider's inventory was transiently dropped during the mid-reload window.
+3. **Why third-party transforms cannot cause an infinite leapfrog loop**:
+   Re-registration is conditioned strictly on `settings.modelsDiscovery !== undefined`, **not** on being the absolute last transform in OpenCode. If another plugin also appends its own `provider.transform` after `[6]` on `provider.updated`, `[6]` still executes after `[5]` (`ConfigProviderPlugin`), so `settings.modelsDiscovery` remains `undefined` and no further re-registration occurs.
+
+### Partial-Reload Verification (`OpenCode v2.6.6`)
+
+Verified in an isolated Linux x64 OpenCode `v2.6.6` environment with a second local plugin placed after `opencode-models-discovery` and atomically rewritten (`temp` + `rename`) while `opencode serve` was running:
+
+| Scenario | `v2.6.0` | With Partial-Reload Fix |
+|---|---|---|
+| Prompt before partial reload | ✅ `modelsDiscovery` omitted; request succeeds | ✅ `modelsDiscovery` omitted; request succeeds |
+| Atomic rewrite of later local plugin (`mtime` bump) followed by prompt | ❌ `modelsDiscovery` leaked into request body (`HTTP 400`) | ✅ `modelsDiscovery` omitted; request succeeds without service restart |
+| Extra `/v1/models` HTTP requests when inventory remained intact across partial reload | — | ✅ `0` extra `/v1/models` requests |
+| Deleting `modelsDiscovery` from `opencode.json` + `opencode reload` after partial reload | ✅ Discovered models cleared | ✅ Discovered models cleared; static model requests contain no deleted keys |
