@@ -24,6 +24,7 @@ function mockProvider(settings: Record<string, unknown>) {
   }
   type Transform = (draft: typeof editor) => void
   const transforms: Transform[] = []
+  let settledConfigLoaded = false
   const applyConfig = () => {
     provider.settings = structuredClone(settings)
   }
@@ -33,15 +34,37 @@ function mockProvider(settings: Record<string, unknown>) {
   }
 
   return {
+    editor,
+    unloadConfigPlugin: () => {
+      const index = transforms.indexOf(applyConfig)
+      if (index !== -1) transforms.splice(index, 1)
+      replay()
+    },
+    reloadConfigPlugin: () => {
+      const index = transforms.indexOf(applyConfig)
+      if (index !== -1) transforms.splice(index, 1)
+      transforms.push(applyConfig)
+      replay()
+    },
     transform: vi.fn(async (transform: Transform) => {
       transforms.push(transform)
       replay()
+      return {
+        dispose: vi.fn(async () => {
+          const index = transforms.indexOf(transform)
+          if (index !== -1) {
+            transforms.splice(index, 1)
+            replay()
+          }
+        }),
+      }
     }),
     reload: vi.fn(async () => replay()),
     list: vi.fn(async () => {
       // OpenCode loads user config after startup transforms. Later transforms
       // run after that config on every rebuild of the provider registry.
-      if (!transforms.includes(applyConfig)) {
+      if (!settledConfigLoaded && !transforms.includes(applyConfig)) {
+        settledConfigLoaded = true
         transforms.push(applyConfig)
         replay()
       }
@@ -151,6 +174,155 @@ describe("V2 plugin entrypoint", () => {
       cleanup?.()
       expect((await provider.list()).data[0].settings).toEqual({ baseURL })
       expect(fetcher).not.toHaveBeenCalled()
+    } finally {
+      fetcher.mockRestore()
+    }
+  })
+
+  it("re-appends discovery filter on partial plugin reload without refetching intact inventory or looping with later transforms", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ data: [{ id: "discovered-model" }] }),
+    )
+    const base = { baseURL: "http://127.0.0.1:1234/v1", serviceTier: "priority" }
+    const settings: Record<string, unknown> = {
+      ...base,
+      modelsDiscovery: { enabled: true, endpoint: "/custom/models" },
+    }
+    const provider = mockProvider(settings)
+    const eventQueue: Array<{ type: string }> = []
+    let notifyEvent: (() => void) | undefined
+    const emitEvent = (type: string) => {
+      eventQueue.push({ type })
+      notifyEvent?.()
+      notifyEvent = undefined
+    }
+    const events = {
+      subscribe: vi.fn().mockImplementation(({ signal }: { signal?: AbortSignal } = {}) => ({
+        async *[Symbol.asyncIterator]() {
+          while (!signal?.aborted) {
+            if (eventQueue.length === 0) {
+              await new Promise<void>((resolve) => {
+                notifyEvent = resolve
+                signal?.addEventListener("abort", () => resolve(), { once: true })
+              })
+            }
+            while (eventQueue.length > 0) {
+              yield eventQueue.shift()!
+            }
+          }
+        },
+      })),
+    }
+    const ctx = context({ provider, event: events })
+
+    try {
+      const cleanup = await plugin.setup(ctx as never)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect((await provider.list()).data[0].settings).toEqual(base)
+
+      // Simulate OpenCode restarting opencode.config.provider during a partial plugin reload:
+      // applyConfig moves behind our existing discovery filter, leaking modelsDiscovery again.
+      provider.reloadConfigPlugin()
+      expect((await provider.list()).data[0].settings).toHaveProperty("modelsDiscovery")
+
+      emitEvent("provider.updated")
+      await new Promise((resolve) => setTimeout(resolve, 10))
+
+      // Filter re-appends behind applyConfig without re-fetching /custom/models.
+      expect((await provider.list()).data[0].settings).toEqual(base)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(provider.transform).toHaveBeenCalledTimes(3)
+
+      // Simulate another third-party plugin appending its own transform afterwards and emitting provider.updated.
+      // Because modelsDiscovery is already stripped, our plugin must NOT re-register or loop.
+      await provider.transform((draft) => {
+        draft.update("local", (p) => {
+          p.settings = { ...p.settings, thirdPartyFlag: true }
+        })
+      })
+      emitEvent("provider.updated")
+      await new Promise((resolve) => setTimeout(resolve, 10))
+
+      expect((await provider.list()).data[0].settings).toEqual({ ...base, thirdPartyFlag: true })
+      expect(provider.transform).toHaveBeenCalledTimes(4)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      cleanup?.()
+    } finally {
+      fetcher.mockRestore()
+    }
+  })
+
+  it("restores transiently dropped models and re-strips discovery settings after a partial reload race", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ data: [{ id: "discovered-model" }] }),
+    )
+    const base = { baseURL: "http://127.0.0.1:1234/v1" }
+    const settings: Record<string, unknown> = {
+      ...base,
+      modelsDiscovery: { enabled: true },
+    }
+    const provider = mockProvider(settings)
+    const eventQueue: Array<{ type: string }> = []
+    let notifyEvent: (() => void) | undefined
+    const emitEvent = (type: string) => {
+      eventQueue.push({ type })
+      notifyEvent?.()
+      notifyEvent = undefined
+    }
+    const events = {
+      subscribe: vi.fn().mockImplementation(({ signal }: { signal?: AbortSignal } = {}) => ({
+        async *[Symbol.asyncIterator]() {
+          while (!signal?.aborted) {
+            if (eventQueue.length === 0) {
+              await new Promise<void>((resolve) => {
+                notifyEvent = resolve
+                signal?.addEventListener("abort", () => resolve(), { once: true })
+              })
+            }
+            while (eventQueue.length > 0) {
+              yield eventQueue.shift()!
+            }
+          }
+        },
+      })),
+    }
+    const handlers: Record<string, (input: unknown) => Promise<unknown>> = {}
+    const ctx = context({
+      provider,
+      event: events,
+      rpc: {
+        register: vi.fn(async (_definition, rpc) => {
+          Object.assign(handlers, rpc)
+        }),
+      },
+    })
+
+    try {
+      const cleanup = await plugin.setup(ctx as never)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+
+      // Mid-reload race: opencode.config.provider is temporarily unloaded while an event triggers refresh.
+      provider.unloadConfigPlugin()
+      emitEvent("integration.updated")
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect((await handlers.status({ details: true }) as { providers: unknown[] }).providers).toEqual([])
+
+      // Partial reload completes: opencode.config.provider re-registers at the tail and emits provider.updated.
+      provider.reloadConfigPlugin()
+      emitEvent("provider.updated")
+      await new Promise((resolve) => setTimeout(resolve, 10))
+
+      expect((await provider.list()).data[0].settings).toEqual(base)
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      const restored = await handlers.status({ details: true }) as { providers: Array<{ id: string; modelCount: number }> }
+      expect(restored.providers).toMatchObject([{ id: "local", modelCount: 1 }])
+
+      // Intentional config removal still clears discovered models cleanly.
+      delete settings.modelsDiscovery
+      emitEvent("config.updated")
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect((await handlers.status({ details: true }) as { providers: unknown[] }).providers).toEqual([])
+      cleanup?.()
     } finally {
       fetcher.mockRestore()
     }
