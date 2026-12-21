@@ -11,7 +11,7 @@ This project is not affiliated with, endorsed by, or sponsored by Kunavo. Verify
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-models-discovery@2.6.0"],
+  "plugins": ["opencode-models-discovery@2.6.1"],
   "providers": {
     "kunavo-discovery": {
       "package": "@opencode/ai/providers/openai-compatible",

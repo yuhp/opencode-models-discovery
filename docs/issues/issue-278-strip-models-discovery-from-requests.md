@@ -3,7 +3,7 @@
 ## Status
 
 - Tracking issue: [#278](https://github.com/yuhp/opencode-models-discovery/issues/278) (Closed), follow-up partial-reload edge case [#284](https://github.com/yuhp/opencode-models-discovery/issues/284)
-- Fix PR: [#279](https://github.com/yuhp/opencode-models-discovery/pull/279) (Merged in `v2.6.0`)
+- Fix PR: [#279](https://github.com/yuhp/opencode-models-discovery/pull/279) (Merged in `v2.6.0`), partial-reload fix [#285](https://github.com/yuhp/opencode-models-discovery/pull/285) (Merged in `v2.6.1`)
 - Upstream trigger: OpenCode `v2.6.0` ([`anomalyco/opencode#69839`](https://github.com/anomalyco/opencode/pull/69839))
 - Related architecture note: [`opencode-v2-settings-merge-on-reload.md`](./opencode-v2-settings-merge-on-reload.md)
 
