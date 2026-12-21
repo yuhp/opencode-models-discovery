@@ -274,4 +274,29 @@ describe("V2 provider controller", () => {
     expect(update).toHaveBeenCalledTimes(1)
     expect(updatedDraft?.headers).toEqual({ "custom-header": "keep" })
   })
+
+  it("does not inject integrationID or authorization headers for identity-backed providers", () => {
+    const update = vi.fn()
+    const controller = createProviderController(
+      { provider: { reload: vi.fn() } } as never,
+      [{ ...provider(), identity: "company-okta", apiKey: "ephemeral-oidc-jwt" }],
+      (id) => `integration.${id}`,
+    )
+    const editor = {
+      get: vi.fn().mockReturnValue({
+        provider: {
+          id: "local",
+          experimental: { identity: "company-okta" },
+          headers: {},
+        },
+        models: new Map(),
+      }),
+      add: vi.fn(),
+      update,
+      models: { set: vi.fn() },
+    }
+
+    controller.transform(editor as never)
+    expect(update).not.toHaveBeenCalled()
+  })
 })

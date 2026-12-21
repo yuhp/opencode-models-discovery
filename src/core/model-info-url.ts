@@ -14,3 +14,11 @@ export function buildModelInfoURL(baseURL: string, endpoint: string): string {
     ? new URL(endpoint, new URL(baseURL).origin).toString()
     : new URL(endpoint, baseURL.endsWith('/') ? baseURL : `${baseURL}/`).toString()
 }
+
+export function isSameOrigin(baseURL: string, targetURL: string): boolean {
+  try {
+    return new URL(baseURL).origin === new URL(targetURL).origin
+  } catch {
+    return false
+  }
+}

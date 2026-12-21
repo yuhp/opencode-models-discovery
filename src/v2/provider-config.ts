@@ -21,6 +21,8 @@ export interface ProviderDiscoveryOptions {
   readonly modelInfoAliases?: Readonly<Record<string, string>>
   readonly filterNonChat: boolean
   readonly pruneMissing: boolean
+  /** OIDC token type to read from an OAuth credential (`access` by default, or `id` for `metadata.idToken`). */
+  readonly identityToken?: "access" | "id"
   readonly cache?: {
     readonly enabled: boolean
     readonly ttlSeconds: number
@@ -108,6 +110,10 @@ export function parseProviderDiscoveryOptions(raw: unknown): ProviderDiscoveryOp
       }
     : undefined
 
+  const identityToken = value.identityToken === "id" || value.identityToken === "access"
+    ? value.identityToken
+    : undefined
+
   return {
     enabled: true,
     endpoint,
@@ -122,6 +128,7 @@ export function parseProviderDiscoveryOptions(raw: unknown): ProviderDiscoveryOp
     modelInfoAliases: aliases,
     filterNonChat,
     pruneMissing: value.pruneMissing === true,
+    ...(identityToken ? { identityToken } : {}),
     cache,
   }
 }

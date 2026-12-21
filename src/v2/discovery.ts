@@ -7,6 +7,7 @@ import { isDiscoveredRawModel } from "../core/model-types.js"
 import { prepareModelEnricher, type ModelEnrichmentResult, type ModelEnricher, type ModelEnricherLogger } from "../core/model-enrichment.js"
 import { createDiscoveryCacheEntry, discoveryCacheKey, readDiscoveryCache, serializeModelInfoAliases, writeDiscoveryCache, type DiscoveryCacheBackend, type DiscoveryCacheEntry } from "../core/discovery-cache.js"
 import { resolveCachedModelInfoEnricher, resolveModelInfoEnricher } from "../core/enricher-resolver.js"
+import { isSameOrigin } from "../core/model-info-url.js"
 import { ModelInfoFormat } from "../types/plugin-config.js"
 import { createModelsDevReader } from "../utils/models-dev-fetcher.js"
 
@@ -46,6 +47,8 @@ export interface ProviderDiscoveryFailure {
 export interface CatalogProvider extends ConfiguredProvider {
   /** Ephemeral request credential resolved by the plugin refresh orchestration. */
   readonly apiKey?: string
+  /** Active connection identifier (never a raw token) for scoping discovery caches. */
+  readonly connectionID?: string
 }
 
 export async function discoverInventory(
@@ -79,29 +82,58 @@ export async function discoverInventory(
       return
     }
 
+    const configuredIdentity = typeof provider.identity === "string" && provider.identity.trim().length > 0
+      ? provider.identity.trim()
+      : undefined
+    const resolvedApiKey = typeof provider.apiKey === "string" && provider.apiKey.trim().length > 0
+      ? provider.apiKey.trim()
+      : (!configuredIdentity && typeof provider.settings.apiKey === "string" && provider.settings.apiKey.trim().length > 0
+          ? provider.settings.apiKey.trim()
+          : undefined)
+
+    if (configuredIdentity && !resolvedApiKey) {
+      const message = `Identity "${configuredIdentity}" is not signed in or has no usable token.`
+      logger.warn(`Model discovery skipped for provider "${provider.id}": ${message}`, {
+        provider: provider.id,
+        identity: configuredIdentity,
+      })
+      options?.onFailure?.({
+        providerID: provider.id,
+        message,
+        isAuthError: true,
+      })
+      return
+    }
+
     const cacheConfig = config.cache
     const cacheSupported = cacheConfig?.enabled === true && storage !== undefined
     const cacheReadable = cacheSupported && options?.force !== true
     const endpoint = config.endpoint
+    const cacheIdentity = {
+      providerID: provider.id,
+      baseURL,
+      endpoint,
+      modelInfoFormat: config.modelInfoFormat,
+      modelInfoEndpoint: config.modelInfoEndpoint,
+      modelInfoAliases: serializeModelInfoAliases(config.modelInfoAliases),
+      ...(configuredIdentity ? { authIdentity: configuredIdentity } : {}),
+      ...(provider.connectionID ? { connectionID: provider.connectionID } : {}),
+    }
     let cached: DiscoveryCacheEntry | undefined
     if (cacheReadable) {
-      cached = await readDiscoveryCache(storage, discoveryCacheKey("opencode.models-discovery.v2", provider.id), {
-        providerID: provider.id,
-        baseURL,
-        endpoint,
-        modelInfoFormat: config.modelInfoFormat,
-        modelInfoEndpoint: config.modelInfoEndpoint,
-        modelInfoAliases: serializeModelInfoAliases(config.modelInfoAliases),
-      }, cacheConfig.ttlSeconds)
+      cached = await readDiscoveryCache(
+        storage,
+        discoveryCacheKey("opencode.models-discovery.v2", provider.id),
+        cacheIdentity,
+        cacheConfig.ttlSeconds,
+      )
     }
-
-    const resolvedApiKey = typeof provider.apiKey === "string" && provider.apiKey.trim().length > 0
-      ? provider.apiKey.trim()
-      : (typeof provider.settings.apiKey === "string" && provider.settings.apiKey.trim().length > 0 ? provider.settings.apiKey.trim() : undefined)
 
     const url = new URL(config.endpoint, new URL(baseURL).origin).toString()
     const headers = new Headers({ accept: "application/json" })
-    if (resolvedApiKey) headers.set("authorization", `Bearer ${resolvedApiKey}`)
+    if (resolvedApiKey && isSameOrigin(baseURL, url)) {
+      headers.set("authorization", `Bearer ${resolvedApiKey}`)
+    }
 
     try {
       let rawModels: readonly unknown[]
@@ -224,14 +256,9 @@ export async function discoverInventory(
 
         inventory.set(provider.id, models)
         if (cacheSupported && !cached) {
-          await writeDiscoveryCache(storage, discoveryCacheKey("opencode.models-discovery.v2", provider.id), createDiscoveryCacheEntry({
-              providerID: provider.id,
-              baseURL,
-              endpoint,
-              modelInfoFormat: config.modelInfoFormat,
-              modelInfoEndpoint: config.modelInfoEndpoint,
-              modelInfoAliases: serializeModelInfoAliases(config.modelInfoAliases),
-            }, rawModels.filter((model): model is Record<string, unknown> =>
+          await writeDiscoveryCache(storage, discoveryCacheKey("opencode.models-discovery.v2", provider.id), createDiscoveryCacheEntry(
+              cacheIdentity,
+              rawModels.filter((model): model is Record<string, unknown> =>
                 !!model && typeof model === "object" && !Array.isArray(model) && typeof (model as Record<string, unknown>).id === "string"
               ), enrichments))
         }

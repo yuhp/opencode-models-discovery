@@ -1,7 +1,7 @@
 import { ModelInfoFormat } from '../types/plugin-config'
 import { createDeferredModelEnricher, createModelEnricher, isSupportedModelInfoFormat, type ModelEnricher } from '../utils/model-info/index'
 import { fetchModelsDevData, DEFAULT_MODELS_DEV_URL } from '../utils/models-dev-fetcher'
-import { buildModelInfoURL } from './model-info-url'
+import { buildModelInfoURL, isSameOrigin } from './model-info-url'
 import type { ModelEnrichmentResult } from './model-enrichment'
 
 export { buildModelInfoURL } from './model-info-url'
@@ -95,9 +95,12 @@ export async function resolveModelInfoEnricher(
     return createModelEnricher(format, null)
   }
 
+  const deferredApiKey = !options.endpoint || isSameOrigin(context.baseURL, buildModelInfoURL(context.baseURL, options.endpoint))
+    ? context.apiKey
+    : undefined
   const deferred = createDeferredModelEnricher(format, {
     baseURL: context.baseURL,
-    apiKey: context.apiKey,
+    apiKey: deferredApiKey,
     endpoint: options.endpoint,
     timeoutMs: options.timeoutMs ?? DEFAULT_ENRICHER_TIMEOUT_MS,
     fetcher: context.fetcher,
@@ -120,7 +123,7 @@ export async function resolveModelInfoEnricher(
     const infoUrl = buildModelInfoURL(context.baseURL, targetEndpoint)
 
     const headers = new Headers({ accept: 'application/json' })
-    if (context.apiKey) {
+    if (context.apiKey && isSameOrigin(context.baseURL, infoUrl)) {
       headers.set('authorization', `Bearer ${context.apiKey}`)
     }
 

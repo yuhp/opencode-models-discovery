@@ -34,6 +34,9 @@ export interface ConfiguredProvider {
   readonly package: string
   readonly settings: Record<string, unknown>
   readonly apiKey?: string
+  readonly integrationID?: string
+  readonly identity?: string
+  readonly identityToken?: "access" | "id"
   readonly pruneMissing?: boolean
 }
 
@@ -60,9 +63,10 @@ export function createProviderController(
   const transform: ProviderController["transform"] = (editor) => {
     for (const provider of configured) {
       const providerID = Provider.ID.make(provider.id)
-      const targetIntegrationID = (provider.settings.integrationID as string | undefined) ?? integrationID(provider.id)
+      const isIdentityProvider = typeof provider.identity === "string" && provider.identity.trim().length > 0
+      const targetIntegrationID = (provider.settings.integrationID as string | undefined) ?? provider.integrationID ?? integrationID(provider.id)
       const current = editor.get(providerID)
-      const authHeaders = provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : undefined
+      const authHeaders = !isIdentityProvider && provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : undefined
 
       if (!current) {
         editor.add({
@@ -71,14 +75,14 @@ export function createProviderController(
             name: provider.name ?? provider.id,
             package: provider.package,
             headers: authHeaders,
-            integrationID: targetIntegrationID as never,
+            ...(isIdentityProvider ? {} : { integrationID: targetIntegrationID as never }),
             activation: "enabled",
           },
           models: [],
         })
       } else {
-        const needsIntegration = !current.provider?.integrationID
-        const hasExistingAuthHeader = Boolean(current.provider?.headers?.authorization)
+        const needsIntegration = !isIdentityProvider && !current.provider?.integrationID
+        const hasExistingAuthHeader = !isIdentityProvider && Boolean(current.provider?.headers?.authorization)
         const needsHeaders = Boolean(authHeaders) || hasExistingAuthHeader
         if (needsIntegration || needsHeaders) {
           editor.update(providerID, (draft) => {

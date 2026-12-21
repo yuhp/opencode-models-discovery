@@ -644,4 +644,110 @@ describe("V2 plugin entrypoint", () => {
       fetcher.mockRestore()
     }
   })
+
+  it("uses oauth/identity tokens for discovery without adding an API key method or freezing authorization headers", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ id: "sso-model" }] }),
+    } as Response)
+    const integrationTransforms: Array<(draft: unknown) => void> = []
+    const providerTransforms: Array<(editor: unknown) => void> = []
+    const ctx = context({
+      provider: {
+        list: vi.fn().mockResolvedValue({
+          data: [{
+            id: "gateway-sso",
+            name: "Gateway SSO",
+            package: "@opencode/ai/providers/openai-compatible",
+            experimental: { identity: "company-okta" },
+            settings: {
+              baseURL: "https://gateway.example.com/v1",
+              modelsDiscovery: { enabled: true, identityToken: "id" },
+            },
+          }],
+        }),
+        transform: vi.fn().mockImplementation(async (callback) => {
+          providerTransforms.push(callback)
+          return { dispose: vi.fn().mockResolvedValue(undefined) }
+        }),
+        reload: vi.fn().mockResolvedValue(undefined),
+      },
+      integration: {
+        transform: vi.fn().mockImplementation(async (callback) => {
+          integrationTransforms.push(callback)
+          return { dispose: vi.fn().mockResolvedValue(undefined) }
+        }),
+        reload: vi.fn().mockResolvedValue(undefined),
+        connection: {
+          active: vi.fn().mockResolvedValue({ type: "credential", id: "cred-okta", method: "oauth" }),
+          resolve: vi.fn().mockResolvedValue({
+            type: "oauth",
+            access: "okta-access-token",
+            metadata: { idToken: "okta-id-token" },
+          }),
+        },
+      },
+    })
+
+    try {
+      await plugin.setup(ctx as never)
+
+      // Discovery must send the configured ID token, not the access token.
+      const authorizationHeaders = fetcher.mock.calls.map(([, init]) => {
+        const headers = (init as RequestInit | undefined)?.headers
+        return headers instanceof Headers ? headers.get("authorization") : (headers as Record<string, string> | undefined)?.authorization
+      })
+      expect(authorizationHeaders).toContain("Bearer okta-id-token")
+      expect(authorizationHeaders).not.toContain("Bearer okta-access-token")
+
+      // Replay all registered integration transforms after setup has loaded providers.
+      const integrationUpdate = vi.fn()
+      const integrationMethodUpdate = vi.fn()
+      expect(integrationTransforms.length).toBeGreaterThan(0)
+      for (const transform of integrationTransforms) {
+        transform({
+          get: vi.fn().mockReturnValue(undefined),
+          update: integrationUpdate,
+          method: { update: integrationMethodUpdate },
+        })
+      }
+      expect(integrationUpdate).not.toHaveBeenCalled()
+      expect(integrationMethodUpdate).not.toHaveBeenCalled()
+
+      // Replay all registered provider transforms after setup has populated inventory.
+      const providerDraft: {
+        id: string
+        integrationID?: string
+        experimental: { identity: string }
+        headers: Record<string, string>
+        settings: Record<string, unknown>
+      } = {
+        id: "gateway-sso",
+        experimental: { identity: "company-okta" },
+        headers: {},
+        settings: { baseURL: "https://gateway.example.com/v1" },
+      }
+      const modelsSet = vi.fn()
+      expect(providerTransforms.length).toBeGreaterThan(0)
+      for (const transform of providerTransforms) {
+        transform({
+          list: vi.fn().mockReturnValue([{ provider: providerDraft, models: new Map() }]),
+          get: vi.fn().mockReturnValue({ provider: providerDraft, models: new Map() }),
+          add: vi.fn(),
+          update: vi.fn((_id, fn: (draft: typeof providerDraft) => void) => fn(providerDraft)),
+          models: { set: modelsSet },
+        })
+      }
+
+      // Catalog transform must publish the discovered model without mutating auth headers or integrationID.
+      expect(modelsSet).toHaveBeenCalledWith(
+        "gateway-sso",
+        expect.arrayContaining([expect.objectContaining({ id: "sso-model" })]),
+      )
+      expect(providerDraft.integrationID).toBeUndefined()
+      expect(providerDraft.headers.authorization).toBeUndefined()
+    } finally {
+      fetcher.mockRestore()
+    }
+  })
 })
