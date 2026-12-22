@@ -305,4 +305,17 @@ describe('gproxy resolver', () => {
     expect(typeof enricher?.prepare).toBe('function')
     expect(fetcher).not.toHaveBeenCalled()
   })
+
+  it('degrades gracefully to inline metadata when resolveModelInfoEnricher receives a malformed endpoint', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+    const enricher = await resolveModelInfoEnricher(
+      { baseURL: BASE_URL, apiKey: 'secret-token', fetcher },
+      { format: ModelInfoFormat.Gproxy, endpoint: '//[' },
+    )
+
+    expect(enricher).toBeDefined()
+    await expect(enricher!.prepare!(['inline-reason'])).resolves.toBeUndefined()
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(enricher!.enrich(INLINE_REASONER, { filterNonChat: true })).toEqual(INLINE_REASONER_RESULT)
+  })
 })

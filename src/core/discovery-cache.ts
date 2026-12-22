@@ -10,6 +10,10 @@ export interface DiscoveryCacheIdentity {
   readonly modelInfoEndpoint?: string
   /** Canonical form of the model-info alias map, so alias changes invalidate cached enrichments. */
   readonly modelInfoAliases?: string
+  /** Configured OpenCode identity name (never a raw token), so identity changes invalidate cached inventory. */
+  readonly authIdentity?: string
+  /** Active OpenCode connection identifier (never a raw token), so account switches invalidate cached inventory. */
+  readonly connectionID?: string
 }
 
 /**
@@ -65,6 +69,8 @@ export function parseDiscoveryCacheEntry(
     !sameOptional(entry.identity.modelInfoFormat, identity.modelInfoFormat) ||
     !sameOptional(entry.identity.modelInfoEndpoint, identity.modelInfoEndpoint) ||
     !sameOptional(entry.identity.modelInfoAliases, identity.modelInfoAliases) ||
+    !sameOptional(entry.identity.authIdentity, identity.authIdentity) ||
+    !sameOptional(entry.identity.connectionID, identity.connectionID) ||
     !isDiscoveryCacheFresh(entry.fetchedAt, ttlSeconds, now) ||
     !Array.isArray(entry.rawModels) ||
     !entry.enrichments || typeof entry.enrichments !== 'object' || Array.isArray(entry.enrichments)) {
