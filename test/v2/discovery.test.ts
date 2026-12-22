@@ -467,4 +467,39 @@ describe("V2 provider discovery", () => {
     expect(fetcher).toHaveBeenCalledTimes(2)
     expect(JSON.stringify([...store.values()])).not.toContain("secret-token-b")
   })
+
+  it("degrades gracefully to unenriched discovery when modelInfoEndpoint is malformed", async () => {
+    const onFailure = vi.fn()
+    const warn = vi.fn()
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ data: [{ id: "m1" }] }),
+    }) as Response)
+
+    const inventory = await discoverInventory([
+      {
+        id: "sso-gateway",
+        package: "@opencode/ai/providers/openai-compatible",
+        identity: "company-okta",
+        apiKey: "okta-id-token",
+        settings: { baseURL: "https://gateway.example.com/v1" },
+      },
+    ], new Map([
+      ["sso-gateway", parseProviderDiscoveryOptions({
+        enabled: true,
+        modelInfoFormat: "litellm",
+        modelInfoEndpoint: "//[",
+      })!],
+    ]), fetcher as unknown as typeof fetch, undefined, {
+      onFailure,
+      logger: { warn },
+    })
+
+    expect([...inventory.get("sso-gateway")!.keys()]).toEqual(["m1"])
+    expect(onFailure).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith("Provider model info discovery failed", expect.objectContaining({
+      provider: "sso-gateway",
+      endpoint: "//[",
+    }))
+  })
 })

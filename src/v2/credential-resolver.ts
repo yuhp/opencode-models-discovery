@@ -64,6 +64,9 @@ function extractOAuthToken(
   const metadata = credential.metadata && typeof credential.metadata === "object" && !Array.isArray(credential.metadata)
     ? credential.metadata
     : undefined
+  if (metadata?.rejected === true) {
+    return undefined
+  }
   const mode = identityToken ?? (metadata?.token === "id" ? "id" : "access")
   if (mode === "id") {
     return typeof metadata?.idToken === "string" && metadata.idToken.trim().length > 0
@@ -108,16 +111,40 @@ export async function resolveProviderCredentialDetails(
         candidates.push(candidate.trim())
       }
     }
-    pushCandidate(`identity:${configuredIdentity}`)
+    // Check provider.integrationID / provider.id before identity:<name>: in OpenCode V2,
+    // ConfigIdentityPlugin registers Identity.signIn (including its issuer/client_id/rejected
+    // status() check) on provider.id, whereas identity:<name> has no Integration.Service entry
+    // and returns the raw stored credential without projecting needs_auth status.
+    const identityNamespace = `identity:${configuredIdentity}`
     pushCandidate(provider.integrationID)
     pushCandidate(provider.id)
+    pushCandidate(identityNamespace)
+
+    const rejectedConnectionIDs = new Set<string>()
+    let sawUnidentifiedInvalidOAuth = false
 
     for (const id of candidates) {
       try {
+        if (id === identityNamespace && sawUnidentifiedInvalidOAuth) {
+          continue
+        }
         const connection = await integration.connection.active(id)
-        if (!connection || !isUsableConnection(connection)) continue
+        if (!connection) continue
         if (connection.type === "env") continue
         if (connection.type === "credential" && typeof connection.method === "string" && connection.method !== "oauth") {
+          continue
+        }
+
+        const connID = connectionIdentifier(connection)
+        if (connID && rejectedConnectionIDs.has(connID)) {
+          continue
+        }
+        if (!isUsableConnection(connection)) {
+          if (connID) {
+            rejectedConnectionIDs.add(connID)
+          } else {
+            sawUnidentifiedInvalidOAuth = true
+          }
           continue
         }
 
@@ -128,7 +155,7 @@ export async function resolveProviderCredentialDetails(
           return {
             token,
             dynamic: true,
-            connectionID: connectionIdentifier(connection),
+            connectionID: connID,
           }
         }
       } catch {

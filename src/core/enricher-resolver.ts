@@ -95,18 +95,36 @@ export async function resolveModelInfoEnricher(
     return createModelEnricher(format, null)
   }
 
-  const deferredApiKey = !options.endpoint || isSameOrigin(context.baseURL, buildModelInfoURL(context.baseURL, options.endpoint))
-    ? context.apiKey
-    : undefined
-  const deferred = createDeferredModelEnricher(format, {
-    baseURL: context.baseURL,
-    apiKey: deferredApiKey,
-    endpoint: options.endpoint,
-    timeoutMs: options.timeoutMs ?? DEFAULT_ENRICHER_TIMEOUT_MS,
-    fetcher: context.fetcher,
-    logger: context.logger,
-  }, context.modelsDevData)
-  if (deferred) return deferred
+  let deferredApiKey = context.apiKey
+  if (options.endpoint) {
+    try {
+      deferredApiKey = isSameOrigin(context.baseURL, buildModelInfoURL(context.baseURL, options.endpoint))
+        ? context.apiKey
+        : undefined
+    } catch {
+      deferredApiKey = undefined
+    }
+  }
+  try {
+    const deferred = createDeferredModelEnricher(format, {
+      baseURL: context.baseURL,
+      apiKey: deferredApiKey,
+      endpoint: options.endpoint,
+      timeoutMs: options.timeoutMs ?? DEFAULT_ENRICHER_TIMEOUT_MS,
+      fetcher: context.fetcher,
+      logger: context.logger,
+    }, context.modelsDevData)
+    if (deferred) return deferred
+  } catch (error) {
+    context.logger?.warn('Provider model info discovery failed', {
+      provider: context.providerName,
+      baseURL: context.baseURL,
+      endpoint: options.endpoint,
+      format,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return undefined
+  }
 
   if (
     format === ModelInfoFormat.LiteLLM ||
@@ -120,17 +138,17 @@ export async function resolveModelInfoEnricher(
         ? DEFAULT_LMSTUDIO_ENDPOINT
         : DEFAULT_LOCALAI_ENDPOINT
     const targetEndpoint = options.endpoint ?? defaultEndpoint
-    const infoUrl = buildModelInfoURL(context.baseURL, targetEndpoint)
-
-    const headers = new Headers({ accept: 'application/json' })
-    if (context.apiKey && isSameOrigin(context.baseURL, infoUrl)) {
-      headers.set('authorization', `Bearer ${context.apiKey}`)
-    }
 
     const fetcher = context.fetcher ?? globalThis.fetch
     const timeoutMs = options.timeoutMs ?? DEFAULT_ENRICHER_TIMEOUT_MS
 
     try {
+      const infoUrl = buildModelInfoURL(context.baseURL, targetEndpoint)
+      const headers = new Headers({ accept: 'application/json' })
+      if (context.apiKey && isSameOrigin(context.baseURL, infoUrl)) {
+        headers.set('authorization', `Bearer ${context.apiKey}`)
+      }
+
       const res = await fetcher(infoUrl, {
         method: 'GET',
         headers,

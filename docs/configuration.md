@@ -58,10 +58,47 @@ OpenCode v2 providers do not require a hardcoded `apiKey` in `opencode.json`. Yo
 
 1. Leave `apiKey` out of `providers.<id>.settings`.
 2. Run `/connect` in the OpenCode v2 TUI and select your provider.
-3. Enter your API key.
+3. Enter your API key (or sign in with an OAuth/OIDC provider).
 4. The plugin automatically detects the new credential, discovers models, and attaches runtime authentication without restarting OpenCode.
 
-Optionally, you can set `providers.<id>.settings.integrationID` if you want a provider to reuse credentials from a differently named integration. See [Connect and Auth Documentation](connect-and-auth.md) for full details.
+Optionally, you can set `providers.<id>.settings.integrationID` if you want a provider to reuse credentials from a differently named integration.
+
+#### OIDC / Shared `identities` (`identityToken`)
+
+When a provider uses a shared top-level OpenCode v2 `identities.<name>` OIDC entry via `providers.<id>.identity`, the plugin gives that SSO connection exclusive precedence for model discovery (ignoring `settings.apiKey`, saved API keys, and environment variables) and leaves runtime chat-token injection and automatic renewal to OpenCode's native `ModelResolver`.
+
+By default, discovery sends the OAuth `access` token (`"access"`). If your gateway (for example, an OIDC-authenticated LiteLLM deployment configured with `identities.<name>.token: "id"`) validates the OIDC ID token instead, set `providers.<id>.settings.modelsDiscovery.identityToken` to `"id"`:
+
+```jsonc
+{
+  "identities": {
+    "company-sso": {
+      "type": "oidc",
+      "name": "Company SSO",
+      "issuer": "https://id.example.com",
+      "client_id": "example-client-id",
+      "token": "id"
+    }
+  },
+  "providers": {
+    "gateway-sso": {
+      "name": "Enterprise Gateway",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "identity": "company-sso",
+      "settings": {
+        "baseURL": "https://gateway.example.com/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "litellm",
+          "identityToken": "id"
+        }
+      }
+    }
+  }
+}
+```
+
+Accepted `identityToken` values are `"access"` (default) and `"id"` (`credential.metadata.idToken`). Note that `type: "command"` identities execute inside OpenCode's internal `Identity.Service` without persisting an integration connection visible to `@opencode/plugin`. See [Connect and Auth Documentation](connect-and-auth.md) for full details.
 
 The V2 adapter does not use the V1 persisted disk-cache format or V1 XDG auth-store fallback. V2 caching is disabled by default. When `modelsDiscovery.cache.enabled` is `true`, V2 stores the raw model-list response and enrichment results through the host-provided `ctx.storage` API. `ttlSeconds` defaults to `86400` seconds (24 hours). The `models_discovery_status` tool accepts `rawCache: true` to include cached raw models and enrichments in its report. The V2 adapter also provides the native TUI commands `/models-discovery-refresh` and `/models-discovery-console`, plus the `models_discovery_refresh` and `models_discovery_status` agent tools. `/models-discovery-console` opens a unified console for browsing Providers → models → structured model metadata and for inspecting or clearing caches. Use `/models-discovery-console status --provider hyy` to filter the browser to one Provider. Per-model overrides use the `overrides:<providerID>:<modelID>` storage namespace and are independent from discovery cache clearing. After rebuilding a local plugin, restart the OpenCode v2 background service with `opencode service restart`.
 

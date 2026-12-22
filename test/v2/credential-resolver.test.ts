@@ -262,7 +262,7 @@ describe("resolveProviderCredential", () => {
     expect(active).toHaveBeenCalledWith("provider-level-integration")
   })
 
-  it("checks identity:<id> before provider.id for identity-backed providers", async () => {
+  it("falls back to identity:<id> when provider.id has no active connection", async () => {
     const active = vi.fn().mockImplementation(async (id: string) => {
       if (id === "identity:company-okta") {
         return { type: "credential", id: "conn-identity", method: "oauth" }
@@ -277,6 +277,58 @@ describe("resolveProviderCredential", () => {
     )
 
     expect(resolved).toEqual({ token: "okta-jwt", dynamic: true, connectionID: "conn-identity" })
-    expect(active).toHaveBeenCalledWith("identity:company-okta")
+    expect(active.mock.calls.map(([id]) => id)).toEqual(["gateway-sso", "identity:company-okta"])
+  })
+
+  it("checks provider.id before identity:<id> so needs_auth status is not bypassed by raw identity:<id> lookup", async () => {
+    const active = vi.fn().mockImplementation(async (id: string) => {
+      if (id === "gateway-sso") {
+        return {
+          type: "credential",
+          id: "cred-okta",
+          method: "oauth",
+          status: { status: "needs_auth", message: "Issuer or client changed; sign in again" },
+        }
+      }
+      // Real OpenCode v2.6.6 has no Integration.Service entry for identity:<name>,
+      // so querying it directly returns the stored credential without running status().
+      if (id === "identity:company-okta") {
+        return { type: "credential", id: "cred-okta", method: "oauth" }
+      }
+      return undefined
+    })
+    const resolve = vi.fn().mockResolvedValue({
+      type: "oauth",
+      access: "stale-access",
+      metadata: { idToken: "stale-id-token" },
+    })
+
+    const resolved = await resolveProviderCredentialDetails(
+      { integration: { connection: { active, resolve } } },
+      { id: "gateway-sso", identity: "company-okta", identityToken: "id", settings: {} },
+    )
+
+    expect(resolved).toBeUndefined()
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it("rejects invalidated OIDC credentials marked metadata.rejected even when metadata.idToken is preserved", async () => {
+    const active = vi.fn().mockResolvedValue({ type: "credential", id: "cred-invalidated", method: "oauth" })
+    // Identity.invalidated() clears access/refresh and sets metadata.rejected = true while
+    // preserving metadata.idToken so /connect can still display the account label.
+    const resolve = vi.fn().mockResolvedValue({
+      type: "oauth",
+      access: "",
+      refresh: "",
+      expires: 0,
+      metadata: { idToken: "preserved-label-only-id-token", rejected: true },
+    })
+
+    const resolved = await resolveProviderCredentialDetails(
+      { integration: { connection: { active, resolve } } },
+      { id: "gateway-sso", identity: "company-okta", identityToken: "id", settings: {} },
+    )
+
+    expect(resolved).toBeUndefined()
   })
 })
