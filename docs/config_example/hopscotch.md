@@ -11,7 +11,7 @@ This project is not affiliated with, endorsed by, or sponsored by [Hopscotch](ht
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-models-discovery@2.6.0"],
+  "plugins": ["opencode-models-discovery@2.6.1"],
   "providers": {
     "hopscotch": {
       "package": "@opencode/ai/providers/openai-compatible",
