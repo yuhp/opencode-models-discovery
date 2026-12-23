@@ -18,6 +18,7 @@ const INLINE_MODEL_INFO_FORMATS = new Set<ModelInfoFormat>([
   ModelInfoFormat.OmniRoute,
   ModelInfoFormat.OpenRouter,
   ModelInfoFormat.Otari,
+  ModelInfoFormat.GoModel,
 ])
 
 export interface ModelInfoResolutionOptions {
