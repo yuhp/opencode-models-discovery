@@ -46,30 +46,75 @@ Notice that `settings.apiKey` is completely omitted.
 4. Model discovery triggers immediately, populating available models in your session without requiring a restart.
 5. Selecting a discovered model and sending a prompt authenticates successfully.
 
+### Enterprise OIDC / Shared `identities` (OpenCode v2)
+
+OpenCode v2 also supports shared top-level `identities` (`type: "oidc"`) referenced via `providers.<id>.identity`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    "opencode-models-discovery@2.6.1"
+  ],
+  "identities": {
+    "company-sso": {
+      "type": "oidc",
+      "name": "Company SSO",
+      "issuer": "https://id.example.com",
+      "client_id": "example-client-id",
+      "scope": "openid email profile offline_access",
+      "token": "id"
+    }
+  },
+  "providers": {
+    "gateway-sso": {
+      "name": "Enterprise Gateway",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "identity": "company-sso",
+      "settings": {
+        "baseURL": "https://gateway.example.com/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "litellm",
+          "identityToken": "id"
+        }
+      }
+    }
+  }
+}
+```
+
+- Set `modelsDiscovery.identityToken` to `"id"` when the gateway validates the OIDC ID token (`identities.<name>.token: "id"`). Leave it omitted or `"access"` when the gateway expects the OAuth `access` token.
+- `type: "command"` identities run inside OpenCode's internal `Identity.Service` without persisting a connection visible to `@opencode/plugin`'s `ctx.integration.connection` API, so plugin-side discovery requires OAuth/OIDC (`type: "oidc"`) connections.
+
 ### How OpenCode v2 Credential Integration Works
 
 1. **Native Integration Registration & Deduplication**:
-   - The plugin registers an API-key authentication method for every configured provider via `ctx.integration.transform`.
+   - The plugin registers an API-key authentication method via `ctx.integration.transform` for standard discovery-enabled providers, while skipping providers configured with `providers.<id>.identity` so `/connect` preserves OpenCode's exclusive SSO sign-in flow.
    - The integration ID strictly aligns with the provider ID (`provider.id`), preventing duplicate entries from appearing in the `/connect` menu.
    - An optional `settings.integrationID` can override the integration target if you want to share credentials across multiple provider definitions.
 
 2. **Real-time Event Reactivity**:
    - The plugin subscribes to host lifecycle events: `credential.updated`, `credential.switched`, `integration.updated`, and `config.updated`.
-   - When you connect, update, or disconnect credentials in `/connect`, the plugin immediately triggers an inventory refresh and re-evaluates provider authorization without requiring a process restart.
+   - When you connect, update, switch, or disconnect credentials in `/connect`, the plugin immediately triggers an inventory refresh and re-evaluates provider authorization without requiring a process restart.
 
-3. **Dual-Layer Provider Authentication Binding**:
-   - When OpenCode v2's host runner executes a chat completion for a discovered model, it requires upstream credentials.
-   - The plugin's provider controller (`src/v2/catalog.ts`) binds `draft.integrationID` on the editor and injects memory-only `Authorization: Bearer <key>` headers into `draft.headers`.
-   - This ensures downstream provider packages (such as `@opencode/ai/providers/openai-compatible`) always transmit the required authorization headers.
+3. **Static vs. Dynamic Provider Authentication Binding**:
+   - **Static credentials** (`settings.apiKey`, `/connect` API keys, and `env` connections): the provider controller (`src/v2/catalog.ts`) binds `draft.integrationID` on the editor and injects memory-only `Authorization: Bearer <key>` headers into `draft.headers`.
+   - **Dynamic OAuth / OIDC credentials** (`type: "oauth"`): short-lived tokens are used ephemerally for same-origin discovery and metadata requests only (never forwarded to cross-origin `modelInfoEndpoint` URLs) and are **not** written into static `draft.headers.authorization`. Runtime chat-request authentication and silent token renewal remain owned by OpenCode's native `ModelResolver` (and `draft.integrationID` is left untouched on `identity`-backed providers).
+   - **Account-Scoped Discovery Cache**: when V2 caching is enabled, cache keys include the configured `identity` name and active `connectionID` (never raw tokens). Routine background token renewals keep the same `connectionID` (cache hit), while switching accounts invalidates the cache automatically.
 
 4. **Credential Revocation & Cleanup**:
    - When credentials are deleted or disconnected in `/connect`, the event stream fires and the resolver observes the missing credential.
-   - The controller explicitly cleans up and deletes `draft.headers.authorization` in runtime memory, preventing revoked credentials from remaining active.
+   - The controller explicitly cleans up and deletes `draft.headers.authorization` in runtime memory, preventing revoked static credentials from remaining active.
 
 5. **Credential Resolution Precedence (V2)**:
-   1. Explicit `providers.<id>.settings.apiKey` (highest priority).
-   2. Active Integration credential resolved via `ctx.integration.connection.active` and `resolve` matching `settings.integrationID` (if set) or `provider.id`.
-   3. Unauthenticated (for local engines such as LM Studio, Ollama, or vLLM).
+   - **Providers with `providers.<id>.identity` (exclusive SSO mode)**:
+     1. Active usable OAuth/OIDC connection resolved for the provider / identity (`access` token by default, or `metadata.idToken` when `modelsDiscovery.identityToken` is `"id"`). Connections reporting `needs_auth` or invalidated via `metadata.rejected` are rejected.
+     2. Fail closed with an authentication error (`settings.apiKey`, saved API keys, and environment variables are never used as fallbacks).
+   - **Standard providers (no `providers.<id>.identity`)**:
+     1. Explicit `providers.<id>.settings.apiKey` (highest priority).
+     2. Active usable Integration credential resolved via `ctx.integration.connection.active` and `resolve` matching `settings.integrationID` (if set), `provider.integrationID`, or `provider.id` (API keys, OAuth access tokens, or environment connections).
+     3. Unauthenticated (for local engines such as LM Studio, Ollama, or vLLM).
 
 ---
 

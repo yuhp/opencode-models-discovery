@@ -41,6 +41,7 @@ describe('shared enricher resolver', () => {
     [ModelInfoFormat.OmniRoute, { context_length: 8_192 }],
     [ModelInfoFormat.OpenRouter, { context_length: 8_192 }],
     [ModelInfoFormat.Otari, { context_window: 8_192 }],
+    [ModelInfoFormat.GoModel, { metadata: { context_window: 8_192 } }],
   ] as const)('rebuilds %s enrichment from the cached row', async (format, fields) => {
     const model = { id: 'model', ...fields }
     const context = { filterNonChat: true }

@@ -365,4 +365,141 @@ describe("V2 provider discovery", () => {
     expect(parseProviderDiscoveryOptions({ enabled: true, modelInfoAliases: {} })!.modelInfoAliases).toBeUndefined()
     expect(parseProviderDiscoveryOptions({ enabled: true })!.modelInfoAliases).toBeUndefined()
   })
+
+  it("stops discovery without falling back to settings.apiKey when an identity provider has no usable token", async () => {
+    const onFailure = vi.fn()
+    const fetcher = vi.fn()
+
+    const inventory = await discoverInventory([
+      {
+        id: "sso-gateway",
+        package: "@opencode/ai/providers/openai-compatible",
+        identity: "company-okta",
+        settings: { baseURL: "https://gateway.example.com/v1", apiKey: "sk-must-not-be-used" },
+      },
+    ], new Map([
+      ["sso-gateway", parseProviderDiscoveryOptions({ enabled: true })!],
+    ]), fetcher, undefined, { onFailure })
+
+    expect(inventory.has("sso-gateway")).toBe(false)
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({
+      providerID: "sso-gateway",
+      isAuthError: true,
+    }))
+  })
+
+  it("does not forward authorization headers to a cross-origin modelInfoEndpoint", async () => {
+    const calls: Array<{ url: string; auth: string | null }> = []
+    const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      const headers = new Headers(init?.headers)
+      calls.push({ url, auth: headers.get("authorization") })
+      if (url.includes("metadata.other.example")) {
+        return { ok: true, json: async () => ({ data: [] }) } as Response
+      }
+      return { ok: true, json: async () => ({ data: [{ id: "m1" }] }) } as Response
+    })
+
+    await discoverInventory([
+      {
+        id: "sso-gateway",
+        package: "@opencode/ai/providers/openai-compatible",
+        identity: "company-okta",
+        apiKey: "okta-id-token",
+        settings: { baseURL: "https://gateway.example.com/v1" },
+      },
+    ], new Map([
+      ["sso-gateway", parseProviderDiscoveryOptions({
+        enabled: true,
+        modelInfoFormat: "litellm",
+        modelInfoEndpoint: "https://metadata.other.example/v1/model/info",
+      })!],
+    ]), fetcher as unknown as typeof fetch)
+
+    const gatewayCall = calls.find((c) => c.url.startsWith("https://gateway.example.com/"))
+    const otherOriginCall = calls.find((c) => c.url.startsWith("https://metadata.other.example/"))
+    expect(gatewayCall?.auth).toBe("Bearer okta-id-token")
+    expect(otherOriginCall).toBeDefined()
+    expect(otherOriginCall?.auth).toBeNull()
+  })
+
+  it("invalidates cached inventory when the active connectionID changes without storing raw tokens", async () => {
+    const store = new Map<string, unknown>()
+    const storage = {
+      get: vi.fn(async (key: string) => store.get(key) as never),
+      set: vi.fn(async (key: string, value: unknown) => { store.set(key, value) }),
+    }
+    const options = new Map([
+      ["sso-gateway", parseProviderDiscoveryOptions({ enabled: true, cache: { enabled: true, ttlSeconds: 3600 } })!],
+    ])
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ id: "account-a-model" }] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ id: "account-b-model" }] }) })
+
+    const invA = await discoverInventory([
+      {
+        id: "sso-gateway",
+        package: "@opencode/ai/providers/openai-compatible",
+        identity: "company-okta",
+        connectionID: "cred-account-a",
+        apiKey: "secret-token-a",
+        settings: { baseURL: "https://gateway.example.com/v1" },
+      },
+    ], options, fetcher, storage)
+
+    expect([...invA.get("sso-gateway")!.keys()]).toEqual(["account-a-model"])
+    expect(JSON.stringify([...store.values()])).not.toContain("secret-token-a")
+
+    // Switching to account B must miss the cache and fetch account B's models
+    const invB = await discoverInventory([
+      {
+        id: "sso-gateway",
+        package: "@opencode/ai/providers/openai-compatible",
+        identity: "company-okta",
+        connectionID: "cred-account-b",
+        apiKey: "secret-token-b",
+        settings: { baseURL: "https://gateway.example.com/v1" },
+      },
+    ], options, fetcher, storage)
+
+    expect([...invB.get("sso-gateway")!.keys()]).toEqual(["account-b-model"])
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify([...store.values()])).not.toContain("secret-token-b")
+  })
+
+  it("degrades gracefully to unenriched discovery when modelInfoEndpoint is malformed", async () => {
+    const onFailure = vi.fn()
+    const warn = vi.fn()
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ data: [{ id: "m1" }] }),
+    }) as Response)
+
+    const inventory = await discoverInventory([
+      {
+        id: "sso-gateway",
+        package: "@opencode/ai/providers/openai-compatible",
+        identity: "company-okta",
+        apiKey: "okta-id-token",
+        settings: { baseURL: "https://gateway.example.com/v1" },
+      },
+    ], new Map([
+      ["sso-gateway", parseProviderDiscoveryOptions({
+        enabled: true,
+        modelInfoFormat: "litellm",
+        modelInfoEndpoint: "//[",
+      })!],
+    ]), fetcher as unknown as typeof fetch, undefined, {
+      onFailure,
+      logger: { warn },
+    })
+
+    expect([...inventory.get("sso-gateway")!.keys()]).toEqual(["m1"])
+    expect(onFailure).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith("Provider model info discovery failed", expect.objectContaining({
+      provider: "sso-gateway",
+      endpoint: "//[",
+    }))
+  })
 })

@@ -10,6 +10,7 @@ import { createOpenRouterEnricher } from './openrouter'
 import { createOtariEnricher } from './otari'
 import { createOllamaEnricher } from './ollama'
 import { createGproxyEnricher } from './gproxy'
+import { createGoModelEnricher } from './gomodel'
 import { createLocalAIEnricher } from './localai'
 import { createLiteLLMInlineEnricher } from './litellm-inline'
 import { createCLIProxyAPIEnricher } from './cliproxyapi'
@@ -35,6 +36,7 @@ const MODEL_ENRICHERS: Partial<Record<ModelInfoFormat, ModelEnricherFactory>> = 
   [ModelInfoFormat.AIProxy]: (data) => createAIProxyEnricher(data),
   [ModelInfoFormat.OpenRouter]: (data) => createOpenRouterEnricher(data),
   [ModelInfoFormat.Otari]: () => createOtariEnricher(),
+  [ModelInfoFormat.GoModel]: () => createGoModelEnricher(),
   [ModelInfoFormat.LocalAI]: (data) => createLocalAIEnricher(data),
 }
 

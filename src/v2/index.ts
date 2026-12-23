@@ -6,7 +6,7 @@ import { registerDiscoveryTools, type DiscoveryStatusInput, type DiscoveryStatus
 import type { RefreshResult } from "./tools.js"
 import { createV2StorageCache } from "./storage-cache.js"
 import { discoveryCacheKey, isDiscoveryCacheFresh, sanitizeSensitiveFields } from "../core/discovery-cache.js"
-import { resolveProviderCredential } from "./credential-resolver.js"
+import { resolveProviderCredentialDetails } from "./credential-resolver.js"
 import { DiscoveryRpcDefinition, type RpcCacheEntry } from "./rpc.js"
 import { applyModelOverride, deleteModelOverride, listModelOverrides, setModelOverride } from "./overrides.js"
 
@@ -19,6 +19,8 @@ interface ListedProvider {
   readonly name?: unknown
   readonly package?: unknown
   readonly settings?: unknown
+  readonly integrationID?: unknown
+  readonly experimental?: unknown
 }
 
 function providerList(value: unknown): ListedProvider[] {
@@ -92,11 +94,23 @@ async function configuredProviders(
         : settings.modelsDiscovery
       const parsed = parseProviderDiscoveryOptions(options)
       if (!parsed) continue
+      const experimental = entry.experimental && typeof entry.experimental === "object" && !Array.isArray(entry.experimental)
+        ? (entry.experimental as { identity?: unknown })
+        : undefined
+      const identity = typeof experimental?.identity === "string" && experimental.identity.trim().length > 0
+        ? experimental.identity.trim()
+        : undefined
+      const providerIntegrationID = typeof entry.integrationID === "string" && entry.integrationID.trim().length > 0
+        ? entry.integrationID.trim()
+        : undefined
       providers.push({
         id: entry.id,
         name: typeof entry.name === "string" ? entry.name : undefined,
         package: entry.package,
         settings,
+        ...(providerIntegrationID ? { integrationID: providerIntegrationID } : {}),
+        ...(identity ? { identity } : {}),
+        ...(parsed.identityToken ? { identityToken: parsed.identityToken } : {}),
         pruneMissing: parsed.pruneMissing,
       })
       discovery.set(entry.id, parsed)
@@ -119,11 +133,28 @@ async function configuredProviders(
   return { providers: [], discovery: new Map(), hasDiscoverySettings: false }
 }
 
-async function resolveProviderCredentials(ctx: Plugin.Context, providers: readonly CatalogProvider[]): Promise<CatalogProvider[]> {
-  return Promise.all(providers.map(async (provider) => {
-    const apiKey = await resolveProviderCredential(ctx, provider, integrationID)
-    return { ...provider, apiKey }
+async function resolveProviderCredentials(
+  ctx: Plugin.Context,
+  providers: readonly ConfiguredProvider[],
+): Promise<{
+  readonly discoveryProviders: CatalogProvider[]
+  readonly catalogProviders: ConfiguredProvider[]
+}> {
+  const results = await Promise.all(providers.map(async (provider) => {
+    const resolved = await resolveProviderCredentialDetails(ctx, provider, integrationID)
+    return {
+      discovery: {
+        ...provider,
+        apiKey: resolved?.token,
+        ...(resolved?.connectionID ? { connectionID: resolved.connectionID } : {}),
+      },
+      catalog: { ...provider, apiKey: resolved && !resolved.dynamic ? resolved.token : undefined },
+    }
   }))
+  return {
+    discoveryProviders: results.map((item) => item.discovery),
+    catalogProviders: results.map((item) => item.catalog),
+  }
 }
 
 export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
@@ -142,7 +173,8 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
       transformsRegistration = Promise.all([
         ctx.integration.transform((draft) => {
           for (const provider of providers) {
-            const id = (provider.settings.integrationID as string | undefined) ?? integrationID(provider.id)
+            if (provider.identity) continue
+            const id = (provider.settings.integrationID as string | undefined) ?? provider.integrationID ?? integrationID(provider.id)
             if (!draft.get(id)) {
               draft.update(id, (current) => {
                 current.id = id
@@ -201,11 +233,11 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     force?: boolean,
     options?: { readonly emitEvents?: boolean },
   ): Promise<RefreshResult> => {
-    const resolved = await resolveProviderCredentials(ctx, providers)
-    providers.splice(0, providers.length, ...resolved)
+    const { discoveryProviders, catalogProviders } = await resolveProviderCredentials(ctx, providers)
+    providers.splice(0, providers.length, ...catalogProviders)
     const currentFailures = new Map<string, ProviderDiscoveryFailure>()
     const discoveredInventory = await discoverInventory(
-      resolved,
+      discoveryProviders,
       discovery,
       fetch,
       ctx.storage ? createV2StorageCache(ctx.storage) : undefined,
@@ -216,7 +248,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         },
       }
     )
-    for (const provider of resolved) {
+    for (const provider of discoveryProviders) {
       const failure = currentFailures.get(provider.id)
       if (failure) {
         providerFailures.set(provider.id, failure)
@@ -228,12 +260,12 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
       }
     }
     for (const providerID of [...providerFailures.keys()]) {
-      if (!resolved.some((provider) => provider.id === providerID)) baselineInventory.delete(providerID)
-      if (!resolved.some((provider) => provider.id === providerID)) providerFailures.delete(providerID)
+      if (!discoveryProviders.some((provider) => provider.id === providerID)) baselineInventory.delete(providerID)
+      if (!discoveryProviders.some((provider) => provider.id === providerID)) providerFailures.delete(providerID)
     }
     const previousInventory = controller.getInventory()
     const inventory: Inventory = new Map()
-    for (const provider of resolved) {
+    for (const provider of discoveryProviders) {
       const discovered = discoveredInventory.get(provider.id)
       if (discovered) {
         inventory.set(provider.id, discovered)
