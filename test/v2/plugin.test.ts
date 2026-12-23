@@ -512,6 +512,29 @@ describe("V2 plugin entrypoint", () => {
     }
   })
 
+  it("reloads the catalog once per event when no provider uses discovery", async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const events = {
+      subscribe: vi.fn().mockReturnValue((async function* () {
+        await gate
+        yield { type: "integration.updated" }
+      })()),
+    }
+    const ctx = context({
+      event: events,
+      provider: mockProvider({ baseURL: "http://127.0.0.1:1234/v1" }),
+    })
+
+    const cleanup = await plugin.setup(ctx as never)
+    const reloads = ctx.provider.reload.mock.calls.length
+    release?.()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    cleanup?.()
+
+    expect(ctx.provider.reload).toHaveBeenCalledTimes(reloads + 1)
+  })
+
   it("uses the newly active integration credential after a credential event", async () => {
     let activeKey = "first-key"
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue({

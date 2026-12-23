@@ -73,6 +73,7 @@ async function hasExposedDiscoverySettings(ctx: Plugin.Context): Promise<boolean
 async function configuredProviders(
   ctx: Plugin.Context,
   capturedOptions: ReadonlyMap<string, unknown>,
+  justReloaded: boolean,
 ): Promise<{
   hasDiscoverySettings: boolean
   providers: ConfiguredProvider[]
@@ -121,7 +122,7 @@ async function configuredProviders(
   const listInput = ctx.location ? { location: ctx.location } : undefined
   try {
     let configured = fromList(providerList(await ctx.provider.list(listInput as never)))
-    if (!configured.hasDiscoverySettings && configured.providers.length === 0) {
+    if (!justReloaded && !configured.hasDiscoverySettings && configured.providers.length === 0) {
       await ctx.provider.reload()
       configured = fromList(providerList(await ctx.provider.list(listInput as never)))
     }
@@ -211,8 +212,8 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     await next
   }
 
-  const syncConfiguredProviders = async (): Promise<boolean> => {
-    const configured = await configuredProviders(ctx, capturedOptions)
+  const syncConfiguredProviders = async (justReloaded = false): Promise<boolean> => {
+    const configured = await configuredProviders(ctx, capturedOptions, justReloaded)
 
     // The host applies config after the catalog transform. Append (or re-append after a
     // partial plugin reload of opencode.config.provider) whenever settings are visible,
@@ -314,7 +315,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         // this first: the host can rebuild its catalog with an empty inventory while
         // the new models request is still in flight, causing a transient 404.
         if (reloadProviderConfig) await ctx.provider.reload()
-        await syncConfiguredProviders()
+        await syncConfiguredProviders(reloadProviderConfig)
         return await refreshInventoryInternal(runForce, options)
       } finally {
         activeRefresh = undefined
