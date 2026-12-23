@@ -477,6 +477,41 @@ describe("V2 plugin entrypoint", () => {
     }
   })
 
+  it("ignores events from other locations but not its own or unlocated ones", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ data: [{ id: "discovered-model" }] }),
+    )
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let pending: Array<{ type: string; location?: { directory: string; workspaceID?: string } }> = []
+    const events = {
+      subscribe: vi.fn().mockReturnValue((async function* () {
+        await gate
+        yield* pending
+      })()),
+    }
+    const ctx = context({ event: events, location: { directory: "/a" } })
+
+    try {
+      await plugin.setup(ctx as never)
+      const reloads = ctx.provider.reload.mock.calls.length
+      pending = [
+        { type: "integration.updated", location: { directory: "/b" } },
+        { type: "config.updated", location: { directory: "/a", workspaceID: "wrk_other" } },
+        { type: "integration.updated", location: { directory: "/a" } },
+        { type: "credential.updated" },
+      ]
+      release?.()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+
+      // Only the last two events refresh: one explicit and one inventory reload each.
+      expect(ctx.provider.reload).toHaveBeenCalledTimes(reloads + 4)
+      expect(fetcher).toHaveBeenCalledTimes(3)
+    } finally {
+      fetcher.mockRestore()
+    }
+  })
+
   it("uses the newly active integration credential after a credential event", async () => {
     let activeKey = "first-key"
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue({

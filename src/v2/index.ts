@@ -605,6 +605,12 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   void (async () => {
     try {
       for await (const event of ctx.event.subscribe({signal: abort.signal})) {
+        // The stream carries every location's events. Match like the host does; unlocated events are global.
+        const origin: { readonly directory: string; readonly workspaceID?: string } | undefined = event.location
+        if (
+          origin && ctx.location &&
+          (origin.directory !== ctx.location.directory || origin.workspaceID !== ctx.location.workspaceID)
+        ) continue
         if (
           event.type === "config.updated" ||
           event.type === "credential.updated" ||
