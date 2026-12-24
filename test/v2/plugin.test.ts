@@ -477,6 +477,157 @@ describe("V2 plugin entrypoint", () => {
     }
   })
 
+  it("ignores events from other locations but not its own or unlocated ones", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ data: [{ id: "discovered-model" }] }),
+    )
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let pending: Array<{ type: string; location?: { directory: string; workspaceID?: string } }> = []
+    const events = {
+      subscribe: vi.fn().mockReturnValue((async function* () {
+        await gate
+        yield* pending
+      })()),
+    }
+    const ctx = context({ event: events, location: { directory: "/a" } })
+
+    try {
+      await plugin.setup(ctx as never)
+      const reloads = ctx.provider.reload.mock.calls.length
+      pending = [
+        { type: "integration.updated", location: { directory: "/b" } },
+        { type: "config.updated", location: { directory: "/a", workspaceID: "wrk_other" } },
+        { type: "integration.updated", location: { directory: "/a" } },
+        { type: "credential.updated" },
+      ]
+      release?.()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+
+      // Only the last two events refresh: one explicit and one inventory reload each.
+      expect(ctx.provider.reload).toHaveBeenCalledTimes(reloads + 4)
+      expect(fetcher).toHaveBeenCalledTimes(3)
+    } finally {
+      fetcher.mockRestore()
+    }
+  })
+
+  it("reloads the catalog once per event when no provider uses discovery", async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const events = {
+      subscribe: vi.fn().mockReturnValue((async function* () {
+        await gate
+        yield { type: "integration.updated" }
+      })()),
+    }
+    const ctx = context({
+      event: events,
+      provider: mockProvider({ baseURL: "http://127.0.0.1:1234/v1" }),
+    })
+
+    const cleanup = await plugin.setup(ctx as never)
+    expect(events.subscribe).toHaveBeenCalledWith(expect.objectContaining({
+      types: [
+        "config.updated",
+        "credential.updated",
+        "credential.switched",
+        "integration.updated",
+        "provider.updated",
+        "plugin.updated",
+      ],
+    }))
+    const reloads = ctx.provider.reload.mock.calls.length
+    release?.()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    cleanup?.()
+
+    expect(ctx.provider.reload).toHaveBeenCalledTimes(reloads + 1)
+  })
+
+  it("does not reload the provider catalog during startup retry polls when no discovery is configured", async () => {
+    vi.useFakeTimers()
+    const ctx = context({
+      provider: mockProvider({ baseURL: "http://127.0.0.1:1234/v1" }),
+    })
+
+    try {
+      const cleanup = await plugin.setup(ctx as never)
+      expect(ctx.provider.reload).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(ctx.provider.reload).toHaveBeenCalledTimes(1)
+      cleanup?.()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("discovers late-appearing providers during startup retry polls without extra fallback reloads", async () => {
+    vi.useFakeTimers()
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ id: "late-model" }] }),
+    } as Response)
+    let ready = false
+    const provider = mockProvider({
+      baseURL: "http://127.0.0.1:1234/v1",
+      modelsDiscovery: { enabled: true },
+    })
+    const baseList = provider.list
+    provider.list = vi.fn(async () => (ready ? baseList() : { data: [] }))
+    const ctx = context({ provider })
+
+    try {
+      const cleanup = await plugin.setup(ctx as never)
+      expect(ctx.provider.reload).toHaveBeenCalledTimes(1)
+      expect(fetcher).not.toHaveBeenCalled()
+
+      ready = true
+      await vi.advanceTimersByTimeAsync(250)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      // 1 initial fallback reload + 1 replaceInventory reload after discovering late-model.
+      expect(ctx.provider.reload).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(2_500)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(ctx.provider.reload).toHaveBeenCalledTimes(2)
+      cleanup?.()
+    } finally {
+      fetcher.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not reload the provider catalog on read-only RPCs or startup polls when discovery is explicitly disabled", async () => {
+    vi.useFakeTimers()
+    const rpcHandlers: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
+    const ctx = context({
+      provider: mockProvider({
+        baseURL: "http://127.0.0.1:1234/v1",
+        modelsDiscovery: { enabled: false },
+      }),
+      rpc: {
+        register: vi.fn().mockImplementation(async (definition, handlers) => {
+          if (definition.id === "opencode.models-discovery") Object.assign(rpcHandlers, handlers)
+        }),
+      },
+    })
+
+    try {
+      const cleanup = await plugin.setup(ctx as never)
+      expect(ctx.provider.reload).toHaveBeenCalledTimes(0)
+
+      await rpcHandlers.status?.({})
+      await rpcHandlers.cacheInspect?.({})
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(ctx.provider.reload).toHaveBeenCalledTimes(0)
+      cleanup?.()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("uses the newly active integration credential after a credential event", async () => {
     let activeKey = "first-key"
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue({

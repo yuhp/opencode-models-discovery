@@ -46,6 +46,18 @@ describe("V2 provider controller", () => {
     expect(controller.status()).toEqual({ providers: 1, models: 1 })
   })
 
+  it("reloads for an emptied inventory but not for one that stays empty", async () => {
+    const reload = vi.fn().mockResolvedValue(undefined)
+    const controller = createProviderController({ provider: { reload } } as never, [provider()], (id) => id)
+
+    await controller.replaceInventory(new Map())
+    expect(reload).not.toHaveBeenCalled()
+
+    await controller.replaceInventory(inventory())
+    await controller.replaceInventory(new Map())
+    expect(reload).toHaveBeenCalledTimes(2)
+  })
+
   it("omits provider settings in editor.add to prevent stale settings resurrection on config reload", () => {
     const added: Array<{ info: Record<string, unknown>; models: unknown[] }> = []
     const controller = createProviderController(
