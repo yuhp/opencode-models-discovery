@@ -105,7 +105,7 @@ Enrichment is opt-in. Without `modelInfoFormat`, the plugin does not contact ext
 
 Supported formats include:
 
-`aiproxy`, `bifrost`, `cliproxyapi`, `gomodel`, `gproxy`, `litellm`, `litellm-inline`, `lmstudio`, `llama-swap`, `localai`, `models.dev`, `ollama`, `omniroute`, `openrouter`, `otari`, and `vllm`.
+`aiproxy`, `bifrost`, `cliproxyapi`, `gomodel`, `gproxy`, `litellm`, `litellm-inline`, `lmstudio`, `llama-swap`, `localai`, `models.dev`, `ollama`, `omniroute`, `openrouter`, `otari`, `rapid-mlx`, and `vllm`.
 
 Example using `models.dev`:
 

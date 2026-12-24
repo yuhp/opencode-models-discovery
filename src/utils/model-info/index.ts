@@ -12,6 +12,7 @@ import { createOllamaEnricher } from './ollama'
 import { createGproxyEnricher } from './gproxy'
 import { createGoModelEnricher } from './gomodel'
 import { createLocalAIEnricher } from './localai'
+import { createRapidMLXEnricher } from './rapid-mlx'
 import { createLiteLLMInlineEnricher } from './litellm-inline'
 import { createCLIProxyAPIEnricher } from './cliproxyapi'
 import type { fetchModelsDevData } from '../models-dev-fetcher'
@@ -38,6 +39,7 @@ const MODEL_ENRICHERS: Partial<Record<ModelInfoFormat, ModelEnricherFactory>> = 
   [ModelInfoFormat.Otari]: () => createOtariEnricher(),
   [ModelInfoFormat.GoModel]: () => createGoModelEnricher(),
   [ModelInfoFormat.LocalAI]: (data) => createLocalAIEnricher(data),
+  [ModelInfoFormat.RapidMLX]: () => createRapidMLXEnricher(),
 }
 
 /**
