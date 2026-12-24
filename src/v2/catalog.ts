@@ -127,6 +127,8 @@ export function createProviderController(
   return {
     transform,
     async replaceInventory(next) {
+      // A reload would replay an identical catalog, and every reload costs the host a full rebuild.
+      if (next.size === 0 && inventory.size === 0) return
       inventory = copyInventory(next)
       await ctx.provider.reload()
     },
