@@ -10,6 +10,15 @@ import { resolveProviderCredentialDetails } from "./credential-resolver.js"
 import { DiscoveryRpcDefinition, type RpcCacheEntry } from "./rpc.js"
 import { applyModelOverride, deleteModelOverride, listModelOverrides, setModelOverride } from "./overrides.js"
 
+const DISCOVERY_EVENT_TYPES = [
+  "config.updated",
+  "credential.updated",
+  "credential.switched",
+  "integration.updated",
+  "provider.updated",
+  "plugin.updated",
+] as const
+
 export function integrationID(providerID: string): string {
   return providerID
 }
@@ -73,7 +82,7 @@ async function hasExposedDiscoverySettings(ctx: Plugin.Context): Promise<boolean
 async function configuredProviders(
   ctx: Plugin.Context,
   capturedOptions: ReadonlyMap<string, unknown>,
-  justReloaded: boolean,
+  skipFallbackReload: boolean,
 ): Promise<{
   hasDiscoverySettings: boolean
   providers: ConfiguredProvider[]
@@ -122,7 +131,7 @@ async function configuredProviders(
   const listInput = ctx.location ? { location: ctx.location } : undefined
   try {
     let configured = fromList(providerList(await ctx.provider.list(listInput as never)))
-    if (!justReloaded && !configured.hasDiscoverySettings && configured.providers.length === 0) {
+    if (!skipFallbackReload && !configured.hasDiscoverySettings && capturedOptions.size === 0 && configured.providers.length === 0) {
       await ctx.provider.reload()
       configured = fromList(providerList(await ctx.provider.list(listInput as never)))
     }
@@ -212,8 +221,8 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     await next
   }
 
-  const syncConfiguredProviders = async (justReloaded = false): Promise<boolean> => {
-    const configured = await configuredProviders(ctx, capturedOptions, justReloaded)
+  const syncConfiguredProviders = async (skipFallbackReload = false): Promise<boolean> => {
+    const configured = await configuredProviders(ctx, capturedOptions, skipFallbackReload)
 
     // The host applies config after the catalog transform. Append (or re-append after a
     // partial plugin reload of opencode.config.provider) whenever settings are visible,
@@ -300,7 +309,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   const refreshFromCurrentConfig = (
     force?: boolean,
     reloadProviderConfig = false,
-    options?: { readonly emitEvents?: boolean },
+    options?: { readonly emitEvents?: boolean; readonly skipFallbackReload?: boolean },
   ): Promise<RefreshResult> => {
     if (force) pendingRefreshForce = true
     if (activeRefresh) {
@@ -315,7 +324,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         // this first: the host can rebuild its catalog with an empty inventory while
         // the new models request is still in flight, causing a transient 404.
         if (reloadProviderConfig) await ctx.provider.reload()
-        await syncConfiguredProviders(reloadProviderConfig)
+        await syncConfiguredProviders(reloadProviderConfig || options?.skipFallbackReload === true)
         return await refreshInventoryInternal(runForce, options)
       } finally {
         activeRefresh = undefined
@@ -332,7 +341,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     }
     activeRefresh = (async () => {
       try {
-        await syncConfiguredProviders()
+        await syncConfiguredProviders(true)
         const currentInventory = controller.getInventory()
         if (providers.some((provider) => !currentInventory.has(provider.id))) {
           return await refreshInventoryInternal(false, options)
@@ -592,12 +601,15 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   await refreshFromCurrentConfig()
 
   const abort = new AbortController()
-  if (providers.length === 0) {
+  if (providers.length === 0 && capturedOptions.size === 0) {
     void (async () => {
       for (let attempt = 0; attempt < 10 && !abort.signal.aborted; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 250))
-        const result = await refreshFromCurrentConfig()
-        if (result.providers > 0) {
+        if (abort.signal.aborted || providers.length > 0 || capturedOptions.size > 0) {
+          break
+        }
+        const result = await refreshFromCurrentConfig(undefined, false, { skipFallbackReload: true })
+        if (result.providers > 0 || capturedOptions.size > 0) {
           break
         }
       }
@@ -605,7 +617,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   }
   void (async () => {
     try {
-      for await (const event of ctx.event.subscribe({signal: abort.signal})) {
+      for await (const event of ctx.event.subscribe({ signal: abort.signal, types: DISCOVERY_EVENT_TYPES })) {
         // The stream carries every location's events. Match like the host does; unlocated events are global.
         const origin: { readonly directory: string; readonly workspaceID?: string } | undefined = event.location
         if (
