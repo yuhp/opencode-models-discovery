@@ -2,9 +2,9 @@
 
 ## Status
 
-- Tracking issue: [#297](https://github.com/yuhp/opencode-models-discovery/issues/297) (reported with detailed measurements by `@NeuroCloud-Activate`)
-- Primary fix PR: [#299](https://github.com/yuhp/opencode-models-discovery/pull/299) (`@kolinabir`, merged into `dev`)
-- Follow-up hardening: event-type subscription filtering (`types`) and zero-reload startup polling on `dev`
+- Tracking issue: [#297](https://github.com/yuhp/opencode-models-discovery/issues/297) (Closed; reported with detailed measurements by `@NeuroCloud-Activate`)
+- Primary fix PR: [#299](https://github.com/yuhp/opencode-models-discovery/pull/299) (`@kolinabir`, merged in `v2.7.0`)
+- Follow-up hardening PR: [#300](https://github.com/yuhp/opencode-models-discovery/pull/300) (merged in `v2.7.0`)
 - Upstream host baseline analyzed: OpenCode `v2.6.6`
 
 ## Problem Summary

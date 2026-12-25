@@ -18,7 +18,7 @@ OpenCode v2 features a first-class Integration subsystem (`ctx.integration`) and
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.6.1"
+    "opencode-models-discovery@2.7.0"
   ],
   "providers": {
     "deepseek-custom": {
@@ -54,7 +54,7 @@ OpenCode v2 also supports shared top-level `identities` (`type: "oidc"`) referen
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.6.1"
+    "opencode-models-discovery@2.7.0"
   ],
   "identities": {
     "company-sso": {
@@ -128,7 +128,7 @@ OpenCode v1 does not have the V2 plugin integration API. Instead, the V1 adapter
 {
   "$schema": "https://opencode.ai/config.json",
   "plugin": [
-    "opencode-models-discovery@2.6.1"
+    "opencode-models-discovery@2.7.0"
   ],
   "provider": {
     "test_provider": {

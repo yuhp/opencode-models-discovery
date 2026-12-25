@@ -2,7 +2,7 @@
 
 ## Status
 
-- Pull request: [#288](https://github.com/yuhp/opencode-models-discovery/pull/288)
+- Pull request: [#288](https://github.com/yuhp/opencode-models-discovery/pull/288) (Merged in `v2.7.0`)
 - Upstream host baseline analyzed: OpenCode `v2.6.6`
 - Related documentation: [`../connect-and-auth.md`](../connect-and-auth.md), [`../configuration.md`](../configuration.md)
 
