@@ -46,7 +46,7 @@ Do not paste secrets into public issues or pull requests. Configure provider cre
 - [Hopscotch](hopscotch.md)
 - [Kunavo](kunavo.md)
 - [llama-swap](llama-swap.md)
-- [UberLLM](uberllm.md)
+- [MartLLM](martllm.md) (formerly UberLLM)
 
 ## Community Example PR Scope
 
