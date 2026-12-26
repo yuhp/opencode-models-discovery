@@ -42,6 +42,7 @@ Do not paste secrets into public issues or pull requests. Configure provider cre
 
 - [A2Agent](a2agent.md)
 - [AI-ROUTER](ai-router.md)
+- [bf16.ai](bf16.md)
 - [DeepSeek](deepseek.md)
 - [Hopscotch](hopscotch.md)
 - [Kunavo](kunavo.md)
