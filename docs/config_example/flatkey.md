@@ -11,7 +11,7 @@ This project is not affiliated with, endorsed by, or sponsored by [Flatkey](http
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-models-discovery@2.6.1"],
+  "plugins": ["opencode-models-discovery@2.7.0"],
   "providers": {
     "flatkey": {
       "package": "@opencode/ai/providers/openai-compatible",
