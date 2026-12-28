@@ -44,6 +44,7 @@ Do not paste secrets into public issues or pull requests. Configure provider cre
 - [AI-ROUTER](ai-router.md)
 - [bf16.ai](bf16.md)
 - [DeepSeek](deepseek.md)
+- [Flatkey](flatkey.md)
 - [Hopscotch](hopscotch.md)
 - [Kunavo](kunavo.md)
 - [llama-swap](llama-swap.md)
