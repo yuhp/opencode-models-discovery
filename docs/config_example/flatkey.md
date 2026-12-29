@@ -1,6 +1,6 @@
 # Flatkey Configuration Example
 
-Use this OpenCode v2 example to discover text models from Flatkey, an OpenAI-compatible API that serves models from several labs under plain model IDs (for example `deepseek-v4-1-flash-1214`).
+Use this OpenCode v2 example to discover text models from Flatkey, an AI infrastructure platform with one API key for image (Nano Banana 3, GPT Image), video (Seedance, Kling, Wan) and text models. The example keeps the text models, which Flatkey serves through an OpenAI-compatible API under plain model IDs (for example `deepseek-v4-1-flash-1214`).
 
 ## Disclaimer
 
