@@ -49,6 +49,7 @@ Do not paste secrets into public issues or pull requests. Configure provider cre
 - [Kunavo](kunavo.md)
 - [llama-swap](llama-swap.md)
 - [MartLLM](martllm.md) (formerly UberLLM)
+- [NexRoute](nexroute.md)
 - [Nodecode](nodecode.md)
 - [Telnyx](telnyx.md)
 
