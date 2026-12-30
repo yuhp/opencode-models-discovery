@@ -1,7 +1,7 @@
 import { ModelInfoFormat } from "../types/plugin-config.js"
 
-export const DEFAULT_CACHE_TTL_SECONDS = 3_600
-export const DEFAULT_STALE_TTL_SECONDS = 86_400
+export const DEFAULT_V2_CACHE_TTL_SECONDS = 3_600
+export const DEFAULT_V2_STALE_TTL_SECONDS = 86_400
 
 export interface ModelFieldFilter {
   readonly field: string
@@ -24,6 +24,8 @@ export interface ProviderDiscoveryOptions {
   readonly modelInfoAliases?: Readonly<Record<string, string>>
   readonly filterNonChat: boolean
   readonly pruneMissing: boolean
+  /** OIDC token type to read from an OAuth credential (`access` by default, or `id` for `metadata.idToken`). */
+  readonly identityToken?: "access" | "id"
   readonly cache?: {
     readonly enabled: boolean
     readonly ttlSeconds: number
@@ -106,13 +108,17 @@ export function parseProviderDiscoveryOptions(raw: unknown): ProviderDiscoveryOp
   const cache = cacheValue?.enabled === true
     ? {
         enabled: true,
-        ttlSeconds: typeof cacheValue.ttlSeconds === "number" && Number.isFinite(cacheValue.ttlSeconds) && cacheValue.ttlSeconds > 0
+        ttlSeconds: typeof cacheValue.ttlSeconds === "number" && Number.isFinite(cacheValue.ttlSeconds) && cacheValue.ttlSeconds >= 0
           ? cacheValue.ttlSeconds
-          : DEFAULT_CACHE_TTL_SECONDS,
+          : DEFAULT_V2_CACHE_TTL_SECONDS,
         staleTtlSeconds: typeof cacheValue.staleTtlSeconds === "number" && Number.isFinite(cacheValue.staleTtlSeconds) && cacheValue.staleTtlSeconds >= 0
           ? cacheValue.staleTtlSeconds
-          : DEFAULT_STALE_TTL_SECONDS,
+          : DEFAULT_V2_STALE_TTL_SECONDS,
       }
+    : undefined
+
+  const identityToken = value.identityToken === "id" || value.identityToken === "access"
+    ? value.identityToken
     : undefined
 
   return {
@@ -129,6 +135,7 @@ export function parseProviderDiscoveryOptions(raw: unknown): ProviderDiscoveryOp
     modelInfoAliases: aliases,
     filterNonChat,
     pruneMissing: value.pruneMissing === true,
+    ...(identityToken ? { identityToken } : {}),
     cache,
   }
 }

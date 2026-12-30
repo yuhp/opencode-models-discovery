@@ -239,6 +239,7 @@ describe("V2 Cache Operations RPC", () => {
           .toBe("Bearer second-key")
 
         connection.active.mockResolvedValue(undefined)
+        setup.fetcher.mockClear()
         await setup.rpcHandlers.refresh!({ force: false })
 
         expect(readAuthorization(setup.ctx)).toBeUndefined()
@@ -292,7 +293,7 @@ describe("V2 Cache Operations RPC", () => {
               status: statusCode,
             })
 
-          expect(await setup.models()).toEqual(["stale-fallback"])
+          expect(await setup.models()).toEqual(["cached"])
           expect(setup.storageStore.get(setup.key)).toBe(fallbackEntry)
           expect(setup.ctx.storage.set).not.toHaveBeenCalled()
           expect(setup.fetcher).toHaveBeenCalledTimes(1)
@@ -704,7 +705,7 @@ describe("V2 Cache Operations RPC", () => {
         expect(result.entries).toHaveLength(1)
         expect(result.entries[0]).toMatchObject({
           providerID: "provider-a",
-          status: "expired",
+          status: "stale",
           modelCount: 1,
         })
       } finally {

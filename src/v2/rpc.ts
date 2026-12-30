@@ -45,7 +45,7 @@ export interface RpcStatusOutput {
 
 export interface RpcCacheEntry {
   readonly providerID: string
-  readonly status: "fresh" | "expired" | "empty" | "corrupt"
+  readonly status: "fresh" | "stale" | "expired" | "empty" | "corrupt"
   readonly fetchedAt?: string
   readonly ttlSeconds?: number
   readonly staleTtlSeconds?: number

@@ -14,7 +14,7 @@ OpenCode v2 uses `plugins` and `providers`. The plugin can be declared directly 
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.6.0"
+    "opencode-models-discovery@2.7.0"
   ],
   "providers": {
     "my-provider": {
@@ -59,18 +59,55 @@ OpenCode v2 providers do not require a hardcoded `apiKey` in `opencode.json`. Yo
 
 1. Leave `apiKey` out of `providers.<id>.settings`.
 2. Run `/connect` in the OpenCode v2 TUI and select your provider.
-3. Enter your API key.
+3. Enter your API key (or sign in with an OAuth/OIDC provider).
 4. The plugin automatically detects the new credential, discovers models, and attaches runtime authentication without restarting OpenCode.
 
-Optionally, you can set `providers.<id>.settings.integrationID` if you want a provider to reuse credentials from a differently named integration. See [Connect and Auth Documentation](connect-and-auth.md) for full details.
+Optionally, you can set `providers.<id>.settings.integrationID` if you want a provider to reuse credentials from a differently named integration.
+
+#### OIDC / Shared `identities` (`identityToken`)
+
+When a provider uses a shared top-level OpenCode v2 `identities.<name>` OIDC entry via `providers.<id>.identity`, the plugin gives that SSO connection exclusive precedence for model discovery (ignoring `settings.apiKey`, saved API keys, and environment variables) and leaves runtime chat-token injection and automatic renewal to OpenCode's native `ModelResolver`.
+
+By default, discovery sends the OAuth `access` token (`"access"`). If your gateway (for example, an OIDC-authenticated LiteLLM deployment configured with `identities.<name>.token: "id"`) validates the OIDC ID token instead, set `providers.<id>.settings.modelsDiscovery.identityToken` to `"id"`:
+
+```jsonc
+{
+  "identities": {
+    "company-sso": {
+      "type": "oidc",
+      "name": "Company SSO",
+      "issuer": "https://id.example.com",
+      "client_id": "example-client-id",
+      "token": "id"
+    }
+  },
+  "providers": {
+    "gateway-sso": {
+      "name": "Enterprise Gateway",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "identity": "company-sso",
+      "settings": {
+        "baseURL": "https://gateway.example.com/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "litellm",
+          "identityToken": "id"
+        }
+      }
+    }
+  }
+}
+```
+
+Accepted `identityToken` values are `"access"` (default) and `"id"` (`credential.metadata.idToken`). Note that `type: "command"` identities execute inside OpenCode's internal `Identity.Service` without persisting an integration connection visible to `@opencode/plugin`. See [Connect and Auth Documentation](connect-and-auth.md) for full details.
 
 The V2 adapter does not use the V1 persisted disk-cache format or V1 XDG auth-store fallback. V2 caching is disabled by default. When `modelsDiscovery.cache.enabled` is `true`, V2 stores the raw model-list response and enrichment results through the host-provided `ctx.storage` API. The `models_discovery_status` tool accepts `rawCache: true` to include cached raw models and enrichments in its report. The V2 adapter also provides the native TUI commands `/models-discovery-refresh` and `/models-discovery-console`, plus the `models_discovery_refresh` and `models_discovery_status` agent tools. `/models-discovery-console` opens a unified console for browsing Providers → models → structured model metadata and for inspecting or clearing caches. Use `/models-discovery-console status --provider hyy` to filter the browser to one Provider. Per-model overrides use the `overrides:<providerID>:<modelID>` storage namespace and are independent from discovery cache clearing. After rebuilding a local plugin, restart the OpenCode v2 background service with `opencode service restart`.
 
-At startup, `cache.ttlSeconds` defaults to `3600` seconds (1 hour). A fresh entry is used without making a provider request. An expired entry younger than `cache.staleTtlSeconds` is used immediately while discovery refreshes it in the background. The stale limit defaults to `86400` seconds (24 hours total since the last successful fetch). Set `staleTtlSeconds: 0` to disable reuse of expired entries. A value at or below `ttlSeconds` also leaves no stale window, including an explicit `ttlSeconds: 86400` with the default stale limit.
+At startup, `cache.ttlSeconds` defaults to `3600` seconds (1 hour). A fresh entry is used without making a provider request. An expired entry younger than `cache.staleTtlSeconds` is used immediately while discovery refreshes it in the background. Set `ttlSeconds: 0` to always serve cached models immediately on startup while refreshing in the background. The stale limit defaults to `86400` seconds (24 hours total since the last successful fetch). Set `staleTtlSeconds: 0` to disable reuse of expired entries. A value at or below `ttlSeconds` also leaves no stale window, including an explicit `ttlSeconds: 86400` with the default stale limit.
 
 If no usable entry exists, discovery waits for up to `modelsDiscovery.timeoutMs` (5000 ms by default). If that time elapses, discovery initially contributes no models for that provider and continues the same request in the background. A successful response updates the current session and, if enabled, the cache. Discovery cancels startup requests still pending after twice `timeoutMs` from the start of the operation. Providers are queried in parallel. Manual and configuration-triggered refreshes continue to wait for discovery to finish.
 
-On a V2 cache hit, Bifrost, vLLM, llama-swap, OmniRoute, OpenRouter, and Otari reapply their inline metadata parsers to the cached model list using the current discovery settings. Formats that use a separate metadata source reuse their saved enrichment results.
+On a V2 cache hit, Bifrost, vLLM, llama-swap, OmniRoute, OpenRouter, Otari, GoModel, and Rapid-MLX reapply their inline metadata parsers to the cached model list using the current discovery settings. Formats that use a separate metadata source reuse their saved enrichment results.
 
 ### Hot-reloading and Deleting Settings in OpenCode v2
 
@@ -132,7 +169,7 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.endpoint` | `string` | Provider-specific models endpoint as an origin-relative path beginning with `/`. Defaults to `/v1/models` |
 | `provider.<name>.options.modelsDiscovery.timeoutMs` | positive finite `number` | Per-request timeout for the provider's models and provider-specific metadata endpoints. Defaults to `3000` |
 | `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL. For `"cliproxyapi"`, set a same-origin endpoint with `client_version` to fetch the [Codex catalog](#cliproxyapi-model-info) |
-| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, `"otari"`, and `"ollama"` |
+| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gomodel"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, `"otari"`, `"rapid-mlx"`, and `"ollama"` |
 | `provider.<name>.options.modelsDiscovery.modelInfoAliases` | `Record<string, string>` | Maps a discovered model id to the models.dev catalog key that describes it, for `"models.dev"`, `"aiproxy"`, and `"cliproxyapi"`. Use when a provider exposes renamed or plan-specific ids. Keys and values must be non-empty strings; invalid entries are rejected by the v1 hook validator and ignored by the v2 parser |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
 | `provider.<name>.options.modelsDiscovery.models.includeRegex` | `string[]` | Shortcut regex allow-list for discovered model ids only |
@@ -378,11 +415,13 @@ The plugin currently supports the following model info formats:
 | `"aiproxy"` | AIProxy's discovered `/models` entries plus models.dev | No | Maps inline AIProxy limits, pricing, and declared effort tiers; models.dev supplies general metadata |
 | `"bifrost"` | Fields in Bifrost's `/v1/models` response | No | Reads Bifrost inline limits, modalities, and base pricing when present |
 | `"cliproxyapi"` | CLIProxyAPI's Codex catalog and models.dev | For the Codex catalog | Uses the normal model list for discovery. Reads declared limits and efforts from exact catalog matches and uses models.dev for fallback metadata |
+| `"gomodel"` | Fields in GoModel's `/v1/models` response | No | Reads inline `metadata` limits, capabilities, and pricing; skips non-`chat` modes when enabled |
 | `"gproxy"` | Fields in GPROXY's `/v1/models` response and optional catalog endpoint | No | Reads inline limits, modalities, tool parameters, and reasoning levels; optionally supplements missing fields via a single `modelInfoEndpoint` request |
 | `"litellm"` | Provider-specific model info endpoint | No | Uses `/v1/model/info` by default; set `modelInfoEndpoint` to override it |
 | `"litellm-inline"` | LiteLLM's `/v1/model/info` plus the inline `/v1/models` fields | No | Uses `/v1/model/info` by default; adds modalities and capability flags from the model-info entry while inline `mode` and `max_input_tokens`/`max_output_tokens` take precedence |
 | `"models.dev"` | `https://models.dev/models.json` | No | Uses the public models.dev metadata index; supplements reasoning variants from `api.json`; limits advertised inline by the provider take precedence |
 | `"vllm"` | Fields in the provider's `/v1/models` response | No | Reads vLLM-style `max_model_len` when present |
+| `"rapid-mlx"` | Fields in Rapid-MLX's `/v1/models` response | No | Reads inline `max_model_len`, `capabilities`, and `reasoning_parser`; skips entries without the `text` capability when enabled |
 | `"lmstudio"` | LM Studio 0.4.0+ `/api/v1/models` inventory | No | Uses `/api/v1/models` by default; set `modelInfoEndpoint` for another path |
 | `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, function-calling, and reasoning-effort metadata when present |
 | `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads inline limits (`context_length`, falling back to the `max_input_tokens` window), modalities, and capabilities when present; skips non-`chat` `mode` entries when `filterNonChat` is enabled |
@@ -651,6 +690,78 @@ For each discovered model, the plugin maps:
 On OpenCode V2, discovery also reads effort levels from `models[]` in the same response, matching its `slug` exactly against the discovered `data[].id`. The standard row's levels take precedence; the matching native row fills in missing or unusable levels before consulting a separate catalog. An explicit empty list blocks fallback. Only entries in `data[]` are discoverable, and this lookup does not make an extra request.
 
 If a `modelInfoEndpoint` is configured (for example, `/v1/models` or a custom catalog path), the plugin fetches the catalog with one GET request when fresh discovery returns at least one valid model ID. An empty model list or a V2 discovery cache hit skips this request. The plugin matches catalog entries by `id` (in `data[]`) or `slug` (in `models[]`). On collisions the standard `data[]` entry supplies the catalog metadata, with `models[]` serving as a fallback for missing or unusable effort levels. An explicit empty level list blocks that fallback. Catalog-only extra models never surface. If the catalog request fails or times out, discovery continues using the main response.
+
+### GoModel Model Info
+
+Use `modelInfoFormat: "gomodel"` for a [GoModel](https://gomodel.enterpilot.io/) gateway. It reads the `metadata` block GoModel attaches to each `/v1/models` entry from the same response, without another metadata request.
+
+```jsonc
+{
+  "providers": {
+    "gomodel": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "apiKey": "{env:GOMODEL_API_KEY}",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "gomodel"
+        }
+      }
+    }
+  }
+}
+```
+
+| GoModel `metadata` field | OpenCode field | Notes |
+|---|---|---|
+| `context_window` | `limit.context` | Output defaults to `min(context, 32000)` when absent |
+| `max_output_tokens` | `limit.output` | Bounded to context; kept alone when context is absent |
+| `display_name` | Model display name | Used when `smartModelName` is enabled |
+| `capabilities.vision` / `audio_input` / `video_input` / `pdf_input` | `modalities.input` | Adds `image` / `audio` / `video` / `pdf`; output stays `text` |
+| `capabilities.function_calling` | `toolCall` | Boolean passthrough |
+| `capabilities.structured_output` / `response_schema` | `structuredOutput` | `true` when either is `true` |
+| `capabilities.reasoning` | `reasoning` | No custom effort variants |
+| `pricing.input_per_mtok` / `output_per_mtok` | `cost.input` / `cost.output` | Required together; per million USD tokens |
+| `pricing.cached_input_per_mtok` / `cache_write_per_mtok` | `cost.cache_read` / `cost.cache_write` | Optional; zero rates are preserved |
+| `modes` | `filterNonChat` skip | Non-empty list without `chat` is skipped |
+
+Pricing must use `USD` or omit `currency` (GoModel resolves an empty currency to USD). Tiers, recurring time windows, per-image rates, and unmapped metadata such as `rankings` and `pricing_sources` are ignored; missing metadata is left unset.
+
+The model ID used for requests is unchanged.
+
+### Rapid-MLX Model Info
+
+Use `modelInfoFormat: "rapid-mlx"` for a [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) server on Apple Silicon. Rapid-MLX adds limits and capability fields to each `/v1/models` entry, so no other metadata request is made.
+
+```jsonc
+{
+  "providers": {
+    "rapid-mlx": {
+      "name": "Rapid-MLX",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8000/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "rapid-mlx"
+        }
+      }
+    }
+  }
+}
+```
+
+| Rapid-MLX field | OpenCode field | Notes |
+|---|---|---|
+| `max_model_len` | `limit.context` | Served window for the loaded model; output defaults to `min(context, 32000)` |
+| `context_window` | `limit.context` | Used only when `max_model_len` is absent |
+| `capabilities` contains `vision` | `modalities.input` | `["text", "image"]`; output stays `text` |
+| `capabilities` contains `tools` | `toolCall` | `false` for chat entries without `tools` |
+| `reasoning_parser` / `always_reasoning` | `reasoning` | `true` when a parser is set or reasoning is always on |
+| `capabilities` without `text` | `filterNonChat` skip | Embedding, rerank, audio, and image-generation entries |
+
+Entries without these fields are left unset. The model ID used for requests is unchanged.
 
 ### LiteLLM Model Info
 
@@ -954,7 +1065,7 @@ For providers with custom metadata paths or non-standard behavior:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.6.0"
+    "opencode-models-discovery@2.7.0"
   ],
   "providers": {
     "lmstudio": {
@@ -1003,7 +1114,7 @@ In this example:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "opencode-models-discovery@2.6.0"
+    "opencode-models-discovery@2.7.0"
   ],
   "providers": {
     "ollama": {

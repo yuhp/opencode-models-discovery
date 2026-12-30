@@ -1,14 +1,28 @@
 import { Plugin } from "@opencode/plugin"
 import { createProviderController, type ConfiguredProvider, type Inventory } from "./catalog.js"
 import { discoverInventory, type CatalogProvider, type ProviderDiscoveryFailure, type ProviderDiscoveryResult } from "./discovery.js"
-import { DEFAULT_CACHE_TTL_SECONDS, parseProviderDiscoveryOptions, type ProviderDiscoveryOptions } from "./provider-config.js"
+import {
+  DEFAULT_V2_CACHE_TTL_SECONDS,
+  DEFAULT_V2_STALE_TTL_SECONDS,
+  parseProviderDiscoveryOptions,
+  type ProviderDiscoveryOptions,
+} from "./provider-config.js"
 import { registerDiscoveryTools, type DiscoveryStatusInput, type DiscoveryStatusProviderReport, formatStatusReport } from "./tools.js"
 import type { RefreshResult } from "./tools.js"
 import { createV2StorageCache } from "./storage-cache.js"
 import { discoveryCacheKey, isDiscoveryCacheFresh, sanitizeSensitiveFields } from "../core/discovery-cache.js"
-import { resolveProviderCredential } from "./credential-resolver.js"
+import { resolveProviderCredentialDetails } from "./credential-resolver.js"
 import { DiscoveryRpcDefinition, type RpcCacheEntry } from "./rpc.js"
 import { applyModelOverride, deleteModelOverride, listModelOverrides, setModelOverride } from "./overrides.js"
+
+const DISCOVERY_EVENT_TYPES = [
+  "config.updated",
+  "credential.updated",
+  "credential.switched",
+  "integration.updated",
+  "provider.updated",
+  "plugin.updated",
+] as const
 
 export function integrationID(providerID: string): string {
   return providerID
@@ -19,6 +33,8 @@ interface ListedProvider {
   readonly name?: unknown
   readonly package?: unknown
   readonly settings?: unknown
+  readonly integrationID?: unknown
+  readonly experimental?: unknown
 }
 
 function providerList(value: unknown): ListedProvider[] {
@@ -55,9 +71,23 @@ function registerDiscoveryFilter(
   })
 }
 
+async function hasExposedDiscoverySettings(ctx: Plugin.Context): Promise<boolean> {
+  const listInput = ctx.location ? { location: ctx.location } : undefined
+  try {
+    for (const entry of providerList(await ctx.provider.list(listInput as never))) {
+      if (!entry.settings || typeof entry.settings !== "object" || Array.isArray(entry.settings)) continue
+      if ((entry.settings as Record<string, unknown>).modelsDiscovery !== undefined) return true
+    }
+  } catch {
+    // Ignore transient listing failures during host reloads.
+  }
+  return false
+}
+
 async function configuredProviders(
   ctx: Plugin.Context,
   capturedOptions: ReadonlyMap<string, unknown>,
+  skipFallbackReload = false,
 ): Promise<{
   hasDiscoverySettings: boolean
   providers: ConfiguredProvider[]
@@ -79,11 +109,23 @@ async function configuredProviders(
         : settings.modelsDiscovery
       const parsed = parseProviderDiscoveryOptions(options)
       if (!parsed) continue
+      const experimental = entry.experimental && typeof entry.experimental === "object" && !Array.isArray(entry.experimental)
+        ? (entry.experimental as { identity?: unknown })
+        : undefined
+      const identity = typeof experimental?.identity === "string" && experimental.identity.trim().length > 0
+        ? experimental.identity.trim()
+        : undefined
+      const providerIntegrationID = typeof entry.integrationID === "string" && entry.integrationID.trim().length > 0
+        ? entry.integrationID.trim()
+        : undefined
       providers.push({
         id: entry.id,
         name: typeof entry.name === "string" ? entry.name : undefined,
         package: entry.package,
         settings,
+        ...(providerIntegrationID ? { integrationID: providerIntegrationID } : {}),
+        ...(identity ? { identity } : {}),
+        ...(parsed.identityToken ? { identityToken: parsed.identityToken } : {}),
         pruneMissing: parsed.pruneMissing,
       })
       discovery.set(entry.id, parsed)
@@ -94,7 +136,7 @@ async function configuredProviders(
   const listInput = ctx.location ? { location: ctx.location } : undefined
   try {
     let configured = fromList(providerList(await ctx.provider.list(listInput as never)))
-    if (!configured.hasDiscoverySettings && configured.providers.length === 0) {
+    if (!skipFallbackReload && !configured.hasDiscoverySettings && capturedOptions.size === 0 && configured.providers.length === 0) {
       await ctx.provider.reload()
       configured = fromList(providerList(await ctx.provider.list(listInput as never)))
     }
@@ -106,11 +148,34 @@ async function configuredProviders(
   return { providers: [], discovery: new Map(), hasDiscoverySettings: false }
 }
 
-async function resolveProviderCredentials(ctx: Plugin.Context, providers: readonly CatalogProvider[]): Promise<CatalogProvider[]> {
-  return Promise.all(providers.map(async (provider) => {
-    const apiKey = await resolveProviderCredential(ctx, provider, integrationID)
-    return { ...provider, apiKey }
+async function resolveProviderCredentials(
+  ctx: Plugin.Context,
+  providers: readonly ConfiguredProvider[],
+): Promise<{
+  readonly discoveryProviders: CatalogProvider[]
+  readonly catalogProviders: ConfiguredProvider[]
+}> {
+  const results = await Promise.all(providers.map(async (provider) => {
+    // `provider.apiKey` may be the result of an earlier connection lookup. Do
+    // not let that copied value shadow a rotated connection credential on the
+    // next refresh; explicit settings remain authoritative.
+    const resolutionProvider = typeof provider.settings.apiKey === "string" && provider.settings.apiKey.trim().length > 0
+      ? provider
+      : { ...provider, apiKey: undefined }
+    const resolved = await resolveProviderCredentialDetails(ctx, resolutionProvider, integrationID)
+    return {
+      discovery: {
+        ...provider,
+        apiKey: resolved?.token,
+        ...(resolved?.connectionID ? { connectionID: resolved.connectionID } : {}),
+      },
+      catalog: { ...provider, apiKey: resolved && !resolved.dynamic ? resolved.token : undefined },
+    }
   }))
+  return {
+    discoveryProviders: results.map((item) => item.discovery),
+    catalogProviders: results.map((item) => item.catalog),
+  }
 }
 
 export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
@@ -126,7 +191,6 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   const startupRequests = new Map<string, AbortController>()
   const abort = new AbortController()
   let publications = Promise.resolve()
-  let startupCompletion: Promise<RefreshResult> | undefined
   let rpcRegistration: any
 
   const serialize = (operation: () => Promise<void>) => {
@@ -135,7 +199,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     return queued
   }
 
-  const invalidateStartup = (ids: Iterable<string> = startupRequests.keys()) => {
+  const invalidateStartup = (ids: Iterable<string> = [...startupRequests.keys()]) => {
     for (const id of ids) {
       startupRequests.get(id)?.abort()
       startupRequests.delete(id)
@@ -167,7 +231,8 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
       transformsRegistration = Promise.all([
         ctx.integration.transform((draft) => {
           for (const provider of providers) {
-            const id = (provider.settings.integrationID as string | undefined) ?? integrationID(provider.id)
+            if (provider.identity) continue
+            const id = (provider.settings.integrationID as string | undefined) ?? provider.integrationID ?? integrationID(provider.id)
             if (!draft.get(id)) {
               draft.update(id, (current) => {
                 current.id = id
@@ -192,17 +257,29 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     await transformsRegistration
   }
 
+  const reappendDiscoveryFilter = async (): Promise<void> => {
+    if (filterRegistration) {
+      const existing = await filterRegistration
+      if (typeof existing?.dispose !== "function") return
+      filterRegistration = undefined
+      await existing.dispose()
+    }
+    const next = registerDiscoveryFilter(ctx.provider, capturedOptions)
+    filterRegistration = next
+    await next
+  }
+
   // Only refresh operations may replace the providers used by the catalog
   // transform. Read-only RPCs must keep resolved credentials intact while
   // startup discovery is still publishing results.
-  const syncConfiguredProviders = async (): Promise<boolean> => {
-    const configured = await configuredProviders(ctx, capturedOptions)
+  const syncConfiguredProviders = async (skipFallbackReload = false): Promise<boolean> => {
+    const configured = await configuredProviders(ctx, capturedOptions, skipFallbackReload)
 
-    // The host applies config after the catalog transform. Append the filter only
-    // once the settings are visible, even when discovery is explicitly disabled.
+    // The host applies config after the catalog transform. Append (or re-append after a
+    // partial plugin reload of opencode.config.provider) whenever settings are visible,
+    // even when discovery is explicitly disabled.
     if (configured.hasDiscoverySettings) {
-      filterRegistration ??= registerDiscoveryFilter(ctx.provider, capturedOptions)
-      await filterRegistration
+      await reappendDiscoveryFilter()
     }
 
     providers.splice(0, providers.length, ...configured.providers)
@@ -217,29 +294,35 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     force?: boolean,
     options?: { readonly emitEvents?: boolean; readonly startup?: boolean },
   ): Promise<RefreshResult> => {
-    const resolved = await resolveProviderCredentials(ctx, providers)
-    providers.splice(0, providers.length, ...resolved)
+    const { discoveryProviders, catalogProviders } = await resolveProviderCredentials(ctx, providers)
+    providers.splice(0, providers.length, ...catalogProviders)
+    const previousInventory = controller.getInventory()
     const currentFailures = new Map<string, ProviderDiscoveryFailure>()
     const pending = new Map<string, Promise<ProviderDiscoveryResult>>()
     const owners = new Map<string, AbortController>()
     const provisionalHits = new Set<string>()
     const storage = ctx.storage ? createV2StorageCache(ctx.storage) : undefined
-    if (options?.startup) {
-      for (const provider of resolved) {
+    const isStartup = Boolean(options?.startup && !force)
+    if (isStartup) {
+      for (const provider of discoveryProviders) {
         const owner = new AbortController()
         owners.set(provider.id, owner)
         startupRequests.set(provider.id, owner)
       }
     }
     const discoveredInventory = await discoverInventory(
-      resolved,
+      discoveryProviders,
       discovery,
       fetch,
       storage,
       {
         force,
         onProvisionalCache: (id) => provisionalHits.add(id),
-        startup: options?.startup && !force ? {
+        canUseStaleFallback: (id) => {
+          const existing = previousInventory.get(id)
+          return !existing || existing.size === 0 || provisional.has(id)
+        },
+        startup: isStartup ? {
           signalFor: (id) => owners.get(id)!.signal,
           defer: (id, result) => pending.set(id, result),
           persist: (id, write) => serialize(async () => {
@@ -249,9 +332,23 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         onFailure: (failure) => {
           currentFailures.set(failure.providerID, failure)
         },
-      }
+      },
     )
-    for (const provider of resolved) {
+
+    const startupAborted = isStartup && owners.size > 0 && [...owners.values()].every((owner) => owner.signal.aborted)
+    if (startupAborted) {
+      for (const [id, owner] of owners) {
+        if (startupRequests.get(id) === owner) startupRequests.delete(id)
+      }
+      const status = controller.status()
+      return {
+        providers: status.providers,
+        models: status.models,
+        failures: [...currentFailures.values()],
+      }
+    }
+
+    for (const provider of discoveryProviders) {
       const failure = currentFailures.get(provider.id)
       if (failure) {
         recordFailure(failure, options?.emitEvents)
@@ -259,13 +356,13 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         providerFailures.delete(provider.id)
       }
     }
-    const resolvedIDs = new Set(resolved.map((provider) => provider.id))
-    for (const id of baselineInventory.keys()) if (!resolvedIDs.has(id)) baselineInventory.delete(id)
-    for (const id of providerFailures.keys()) if (!resolvedIDs.has(id)) providerFailures.delete(id)
-    const previousInventory = controller.getInventory()
+    const resolvedIDs = new Set(discoveryProviders.map((provider) => provider.id))
+    for (const id of [...baselineInventory.keys()]) if (!resolvedIDs.has(id)) baselineInventory.delete(id)
+    for (const id of [...providerFailures.keys()]) if (!resolvedIDs.has(id)) providerFailures.delete(id)
+    for (const id of [...provisional]) if (!resolvedIDs.has(id)) provisional.delete(id)
+
     const inventory: Inventory = new Map()
-    for (const id of provisional) if (!resolvedIDs.has(id)) provisional.delete(id)
-    for (const provider of resolved) {
+    for (const provider of discoveryProviders) {
       const discovered = owners.get(provider.id)?.signal.aborted ? undefined : discoveredInventory.get(provider.id)
       if (discovered) {
         if (provisionalHits.has(provider.id)) provisional.add(provider.id)
@@ -279,7 +376,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
       }
     }
     await serialize(() => publish(inventory, () => !abort.signal.aborted))
-    const completions: Promise<void>[] = []
+
     for (const [id, owner] of owners) {
       const result = pending.get(id)
       if (!result) {
@@ -287,33 +384,28 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         continue
       }
       const isCurrent = () => !abort.signal.aborted && !owner.signal.aborted && startupRequests.get(id) === owner
-      completions.push(result.then((outcome) => serialize(async () => {
+      void result.then((outcome) => serialize(async () => {
         if (!isCurrent()) return
         if (outcome.failure) recordFailure(outcome.failure, true)
         if (outcome.models) {
+          if (provisionalHits.has(id) && outcome.degraded) return
           await outcome.persist?.()
           if (!isCurrent()) return
           providerFailures.delete(id)
           provisional.delete(id)
           baselineInventory.set(id, new Map(outcome.models))
           const next = controller.getInventory()
+          next.set(id, new Map(outcome.models))
           for (const [providerID, models] of baselineInventory) {
-            if (next.has(providerID)) next.set(providerID, new Map(models))
+            if (providerID !== id && next.has(providerID)) next.set(providerID, new Map(models))
           }
           await publish(next, isCurrent)
         }
       })).catch(() => {}).finally(() => {
         if (startupRequests.get(id) === owner) startupRequests.delete(id)
-      }))
-    }
-    if (completions.length > 0) {
-      const completion = Promise.all(completions).then(() => ({
-        ...controller.status(), failures: [...providerFailures.values()],
-      })).finally(() => {
-        if (startupCompletion === completion) startupCompletion = undefined
       })
-      startupCompletion = completion
     }
+
     const status = controller.status()
     return {
       providers: status.providers,
@@ -328,31 +420,68 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   const refreshFromCurrentConfig = (
     force?: boolean,
     reloadProviderConfig = false,
-    options?: { readonly emitEvents?: boolean; readonly startup?: boolean },
+    options?: { readonly emitEvents?: boolean; readonly startup?: boolean; readonly skipFallbackReload?: boolean },
   ): Promise<RefreshResult> => {
     if (force) pendingRefreshForce = true
-    if (force || reloadProviderConfig) invalidateStartup()
     if (activeRefresh) {
       return activeRefresh.then(() => refreshFromCurrentConfig(pendingRefreshForce, reloadProviderConfig, options))
     }
-    if (!pendingRefreshForce && !reloadProviderConfig && !options?.startup && startupRequests.size && startupCompletion) {
-      return startupCompletion
+    if (!force && !reloadProviderConfig && !options?.startup && startupRequests.size > 0) {
+      return (async () => {
+        const { catalogProviders } = await resolveProviderCredentials(ctx, providers)
+        providers.splice(0, providers.length, ...catalogProviders)
+        // A credential-only refresh can happen while startup discovery is still
+        // completing. Reapply the catalog transform so rotated or revoked key
+        // headers are reflected immediately, even when the host reload does not
+        // replay transforms in the same turn.
+        await ctx.provider.transform(controller.transform)
+        await ctx.provider.reload()
+        const status = controller.status()
+        return { providers: status.providers, models: status.models, failures: [...providerFailures.values()] }
+      })()
     }
     const runForce = force || pendingRefreshForce
     pendingRefreshForce = false
     activeRefresh = (async () => {
       try {
-        invalidateStartup()
+        if (!options?.startup) invalidateStartup()
         await publications
         // Configuration events update the host provider registry asynchronously, so
         // reload it before listing providers. A normal discovery refresh must not do
         // this first: the host can rebuild its catalog with an empty inventory while
         // the new models request is still in flight, causing a transient 404.
         if (reloadProviderConfig) await ctx.provider.reload()
-        await syncConfiguredProviders()
+        await syncConfiguredProviders(reloadProviderConfig || options?.skipFallbackReload === true)
         return await refreshInventoryInternal(runForce, options)
-      } finally {
-        activeRefresh = undefined
+      } finally { activeRefresh = undefined
+      }
+    })()
+    return activeRefresh
+  }
+
+  const reconcileExposedDiscoverySettings = (
+    options?: { readonly emitEvents?: boolean },
+  ): Promise<RefreshResult> => {
+    if (activeRefresh) {
+      return activeRefresh.then(() => reconcileExposedDiscoverySettings(options))
+    }
+    activeRefresh = (async () => {
+      try {
+        await publications
+        await syncConfiguredProviders(true)
+        const currentInventory = controller.getInventory()
+        if (providers.some((provider) => !currentInventory.has(provider.id) && !startupRequests.has(provider.id))) {
+          return await refreshInventoryInternal(false, options)
+        }
+        const { catalogProviders } = await resolveProviderCredentials(ctx, providers)
+        providers.splice(0, providers.length, ...catalogProviders)
+        const status = controller.status()
+        return {
+          providers: status.providers,
+          models: status.models,
+          failures: [...providerFailures.values()],
+        }
+      } finally { activeRefresh = undefined
       }
     })()
     return activeRefresh
@@ -383,14 +512,18 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
           const entry = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined
           if (entry && entry.version === 1) {
             const fetchedAt = typeof entry.fetchedAt === "string" ? entry.fetchedAt : undefined
-            const ttl = cacheConfig?.ttlSeconds ?? DEFAULT_CACHE_TTL_SECONDS
-            const fresh = fetchedAt ? isDiscoveryCacheFresh(fetchedAt, ttl) : false
+            const ttl = cacheConfig?.ttlSeconds ?? DEFAULT_V2_CACHE_TTL_SECONDS
+            const staleTtl = cacheConfig?.staleTtlSeconds ?? DEFAULT_V2_STALE_TTL_SECONDS
+            const now = Date.now()
+            const fresh = fetchedAt ? isDiscoveryCacheFresh(fetchedAt, ttl, now) : false
+            const stale = !fresh && Boolean(fetchedAt && staleTtl > ttl && isDiscoveryCacheFresh(fetchedAt, staleTtl, now))
             const rawModels = Array.isArray(entry.rawModels) ? (entry.rawModels as readonly Record<string, unknown>[]) : []
             const enrichments = entry.enrichments && typeof entry.enrichments === "object" ? (entry.enrichments as Record<string, unknown>) : {}
 
             storageCacheInfo = {
               exists: true,
               fresh,
+              stale,
               fetchedAt,
               rawModelCount: rawModels.length,
               rawModels: options?.rawCache ? sanitizeSensitiveFields(rawModels) as readonly Record<string, unknown>[] : undefined,
@@ -428,7 +561,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
     rpcRegistration = await ctx.rpc.register(DiscoveryRpcDefinition, {
       status: async (rawInput) => {
         const input = rawInput as DiscoveryStatusInput | undefined
-        const configured = await configuredProviders(ctx, capturedOptions)
+        const configured = await configuredProviders(ctx, capturedOptions, true)
         const reports = await collectStatus(input, configured)
         const overrides = await listModelOverrides(ctx.storage, input?.providerID)
         const overrideByModel = new Map(overrides.map((override) => [`${override.providerID}:${override.modelID}`, override]))
@@ -495,7 +628,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
       },
       cacheInspect: async (rawInput) => {
         const input = rawInput as { readonly providerID?: string } | undefined
-        const configured = await configuredProviders(ctx, capturedOptions)
+        const configured = await configuredProviders(ctx, capturedOptions, true)
         const storageBackend = ctx.storage ? createV2StorageCache(ctx.storage) : undefined
         const targetProviders = input?.providerID
           ? configured.providers.filter((p) => p.id === input.providerID)
@@ -511,11 +644,15 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
               if (entry && entry.version === 1) {
                 const fetchedAt = typeof entry.fetchedAt === "string" ? entry.fetchedAt : undefined
                 const rawModels = Array.isArray(entry.rawModels) ? entry.rawModels : []
+                const now = Date.now()
+                const fresh = Boolean(fetchedAt && isDiscoveryCacheFresh(fetchedAt, DEFAULT_V2_CACHE_TTL_SECONDS, now))
+                const stale = Boolean(!fresh && fetchedAt && isDiscoveryCacheFresh(fetchedAt, DEFAULT_V2_STALE_TTL_SECONDS, now))
                 entries.push({
                   providerID: input.providerID,
-                  status: fetchedAt && isDiscoveryCacheFresh(fetchedAt, DEFAULT_CACHE_TTL_SECONDS) ? "fresh" : "expired",
+                  status: fresh ? "fresh" : stale ? "stale" : "expired",
                   ...(fetchedAt ? { fetchedAt } : {}),
-                  ttlSeconds: DEFAULT_CACHE_TTL_SECONDS,
+                  ttlSeconds: DEFAULT_V2_CACHE_TTL_SECONDS,
+                  staleTtlSeconds: DEFAULT_V2_STALE_TTL_SECONDS,
                   modelCount: rawModels.length,
                 })
               } else {
@@ -533,23 +670,27 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         for (const provider of targetProviders) {
           const providerDiscoveryOptions = configured.discovery.get(provider.id)
           const cacheConfig = providerDiscoveryOptions?.cache
-          if (!cacheConfig?.enabled) {
+          if (!storageBackend || !cacheConfig?.enabled) {
             entries.push({ providerID: provider.id, status: "empty" })
             continue
           }
           const { ttlSeconds, staleTtlSeconds } = cacheConfig
-          const policy = { ttlSeconds, staleTtlSeconds }
+          const policy = staleTtlSeconds > ttlSeconds
+            ? { ttlSeconds, staleTtlSeconds }
+            : { ttlSeconds }
           const cacheKey = discoveryCacheKey("opencode.models-discovery.v2", provider.id)
           try {
-            const raw = await storageBackend?.get(cacheKey)
+            const raw = await storageBackend.get(cacheKey)
             const entry = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined
             if (entry && entry.version === 1) {
               const fetchedAt = typeof entry.fetchedAt === "string" ? entry.fetchedAt : undefined
-              const fresh = fetchedAt ? isDiscoveryCacheFresh(fetchedAt, ttlSeconds) : false
+              const now = Date.now()
+              const fresh = Boolean(fetchedAt && isDiscoveryCacheFresh(fetchedAt, ttlSeconds, now))
+              const stale = Boolean(!fresh && fetchedAt && staleTtlSeconds > ttlSeconds && isDiscoveryCacheFresh(fetchedAt, staleTtlSeconds, now))
               const rawModels = Array.isArray(entry.rawModels) ? entry.rawModels : []
               entries.push({
                 providerID: provider.id,
-                status: fresh ? "fresh" : "expired",
+                status: fresh ? "fresh" : stale ? "stale" : "expired",
                 ...(fetchedAt ? { fetchedAt } : {}),
                 ...policy,
                 modelCount: rawModels.length,
@@ -568,10 +709,15 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         const remove = ctx.storage ? createV2StorageCache(ctx.storage).remove : undefined
         if (!remove) return { cleared: 0 }
 
+        const configured = await configuredProviders(ctx, capturedOptions, true)
         let clearedCount = 0
         const targetIDs = input?.providerID
           ? [input.providerID]
-          : [...new Set([...providers.map((p) => p.id), ...startupRequests.keys()])]
+          : [...new Set([
+              ...providers.map((p) => p.id),
+              ...configured.providers.map((p) => p.id),
+              ...startupRequests.keys(),
+            ])]
         invalidateStartup(targetIDs)
         await serialize(async () => {
           for (const providerID of targetIDs) {
@@ -607,12 +753,15 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
 
   await refreshFromCurrentConfig(undefined, false, { startup: true })
 
-  if (providers.length === 0) {
+  if (providers.length === 0 && capturedOptions.size === 0) {
     void (async () => {
       for (let attempt = 0; attempt < 10 && !abort.signal.aborted; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 250))
-        const result = await refreshFromCurrentConfig(undefined, false, { startup: true })
-        if (result.providers > 0) {
+        if (abort.signal.aborted || providers.length > 0 || capturedOptions.size > 0) {
+          break
+        }
+        const result = await refreshFromCurrentConfig(undefined, false, { startup: true, skipFallbackReload: true })
+        if (result.providers > 0 || capturedOptions.size > 0) {
           break
         }
       }
@@ -620,7 +769,13 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   }
   void (async () => {
     try {
-      for await (const event of ctx.event.subscribe({signal: abort.signal})) {
+      for await (const event of ctx.event.subscribe({ signal: abort.signal, types: DISCOVERY_EVENT_TYPES })) {
+        // The stream carries every location's events. Match like the host does; unlocated events are global.
+        const origin: { readonly directory: string; readonly workspaceID?: string } | undefined = event.location
+        if (
+          origin && ctx.location &&
+          (origin.directory !== ctx.location.directory || origin.workspaceID !== ctx.location.workspaceID)
+        ) continue
         if (
           event.type === "config.updated" ||
           event.type === "credential.updated" ||
@@ -637,6 +792,20 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
               // should not happen, but if it does, we don't want to crash the plugin
             }
           }
+        } else if (event.type === "provider.updated" || event.type === "plugin.updated") {
+          try {
+            // Partial plugin reloads can restart opencode.config.provider while keeping this
+            // plugin alive, appending the host config transform after our filter. Re-append
+            // the filter (and restore any transiently dropped inventory) only when raw
+            // modelsDiscovery leaks back into provider.list().
+            if (await hasExposedDiscoverySettings(ctx)) {
+              await reconcileExposedDiscoverySettings({ emitEvents: true })
+            }
+          } catch {
+            if (!abort.signal.aborted) {
+              // should not happen, but if it does, we don't want to crash the plugin
+            }
+          }
         }
       }
     } catch {
@@ -644,7 +813,7 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
         // should not happen, but if it does, we don't want to crash the plugin
       }
     }
-})()
+  })()
 
   return () => {
     abort.abort()

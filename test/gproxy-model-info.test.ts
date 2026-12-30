@@ -5,7 +5,7 @@ import { resolveModelInfoEnricher } from '../src/core/enricher-resolver'
 import { ModelInfoFormat } from '../src/types/plugin-config'
 
 const BASE_URL = 'https://gproxy.example/v1'
-const CONTEXT = { baseURL: BASE_URL, timeoutMs: 5000 }
+const CONTEXT = { baseURL: BASE_URL }
 
 // Shared metadata surfaced by both catalog schemas, plus the neutral result
 // an inline-only model without reasoning yields.
@@ -304,5 +304,18 @@ describe('gproxy resolver', () => {
 
     expect(typeof enricher?.prepare).toBe('function')
     expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('degrades gracefully to inline metadata when resolveModelInfoEnricher receives a malformed endpoint', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+    const enricher = await resolveModelInfoEnricher(
+      { baseURL: BASE_URL, apiKey: 'secret-token', fetcher },
+      { format: ModelInfoFormat.Gproxy, endpoint: '//[' },
+    )
+
+    expect(enricher).toBeDefined()
+    await expect(enricher!.prepare!(['inline-reason'])).resolves.toBeUndefined()
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(enricher!.enrich(INLINE_REASONER, { filterNonChat: true })).toEqual(INLINE_REASONER_RESULT)
   })
 })

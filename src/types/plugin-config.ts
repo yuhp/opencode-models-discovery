@@ -43,6 +43,8 @@ export enum ModelInfoFormat {
   Otari = 'otari',
   Ollama = 'ollama',
   Gproxy = 'gproxy',
+  GoModel = 'gomodel',
+  RapidMLX = 'rapid-mlx',
   LocalAI = 'localai',
   LiteLLMInline = 'litellm-inline',
 }

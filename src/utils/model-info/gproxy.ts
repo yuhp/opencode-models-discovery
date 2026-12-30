@@ -7,6 +7,8 @@ import type {
 import { createModelLimits, type DiscoveredRawModel } from '../../core/model-types'
 import { buildModelInfoURL } from '../../core/model-info-url'
 
+const DEFAULT_GPROXY_TIMEOUT_MS = 5000
+
 const SUPPORTED_MODALITIES = new Set(['text', 'audio', 'image', 'video', 'pdf'])
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -279,7 +281,7 @@ export function createGproxyEnricher(
     endpoint,
     logger,
     fetcher = globalThis.fetch,
-    timeoutMs,
+    timeoutMs = DEFAULT_GPROXY_TIMEOUT_MS,
   } = options
 
   let nativeBySlug = new Map<string, Record<string, unknown>>()

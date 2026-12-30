@@ -10,6 +10,7 @@ import { createLlamaSwapEnricher } from '../../src/utils/model-info/llamaswap'
 import { createOmniRouteEnricher } from '../../src/utils/model-info/omniroute'
 import { createOpenRouterEnricher } from '../../src/utils/model-info/openrouter'
 import { createOtariEnricher } from '../../src/utils/model-info/otari'
+import { createGoModelEnricher } from '../../src/utils/model-info/gomodel'
 import { createLMStudioEnricher } from '../../src/utils/model-info/lmstudio'
 import { createAIProxyEnricher } from '../../src/utils/model-info/aiproxy'
 
@@ -241,6 +242,49 @@ describe('V1/V2 shared-core parity', () => {
     expect(v2.limit).toEqual(v1.limit)
     expect(v1.cost).toEqual({ input: 0.25, output: 1.5 })
     expect(v2.cost).toEqual([{ input: 0.25, output: 1.5, cache: { read: 0, write: 0 } }])
+  })
+
+  it('keeps GoModel nested metadata equivalent for V1 drafts and V2 models', () => {
+    const [draft] = discoverModelDrafts([{
+      id: 'vendor/demo-model',
+      metadata: {
+        display_name: 'Demo Model',
+        context_window: 300_000,
+        max_output_tokens: 393_216,
+        capabilities: {
+          function_calling: true,
+          reasoning: true,
+          structured_output: true,
+          vision: true,
+        },
+        pricing: {
+          currency: 'USD',
+          input_per_mtok: 0.3,
+          output_per_mtok: 1.2,
+          cached_input_per_mtok: 0.006,
+          cache_write_per_mtok: 0,
+        },
+      },
+    }], {
+      filter: options,
+      smartModelName: true,
+      enricher: createGoModelEnricher(),
+    })
+    const v1 = mapToV1Model(draft)
+    const v2 = mapToDiscoveredV2Model(draft, options)
+
+    expect(v1.name).toBe('Demo Model')
+    // declared output (393_216) exceeds context, so createModelLimits bounds it to context
+    expect(v1.limit).toEqual({ context: 300_000, output: 300_000 })
+    expect(v2.limit).toEqual(v1.limit)
+    expect(v1.cost).toEqual({ input: 0.3, output: 1.2, cache_read: 0.006, cache_write: 0 })
+    expect(v2.cost).toEqual([{ input: 0.3, output: 1.2, cache: { read: 0.006, write: 0 } }])
+    expect(v1.tool_call).toBe(true)
+    expect(v2.capabilities.tools).toBe(true)
+    expect(v2.capabilities.input).toEqual(['text', 'image'])
+    expect(v1.structured_output).toBe(true)
+    expect(v1.reasoning).toBe(true)
+    expect(v2.reasoning).toBe(true)
   })
 
   it('keeps native LM Studio enrichment equivalent for V1 drafts and V2 models', () => {
