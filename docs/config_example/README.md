@@ -41,6 +41,7 @@ Do not paste secrets into public issues or pull requests. Configure provider cre
 ## Community Provider Examples
 
 - [A2Agent](a2agent.md)
+- [AI API (aiapi.network)](aiapi-network.md)
 - [AI-ROUTER](ai-router.md)
 - [bf16.ai](bf16.md)
 - [DeepSeek](deepseek.md)
