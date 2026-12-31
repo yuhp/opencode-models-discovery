@@ -32,10 +32,11 @@ export interface DiscoveryStatusProviderReport {
   readonly id: string
   readonly name?: string
   readonly enabled: boolean
-  readonly cacheConfig?: { readonly enabled: boolean; readonly ttlSeconds: number }
+  readonly cacheConfig?: { readonly enabled: boolean; readonly ttlSeconds: number; readonly staleTtlSeconds?: number }
   readonly storageCache?: {
     readonly exists: boolean
     readonly fresh: boolean
+    readonly stale?: boolean
     readonly fetchedAt?: string
     readonly rawModelCount?: number
     readonly rawModels?: readonly Record<string, unknown>[]
@@ -79,10 +80,19 @@ export function formatStatusReport(
     }
 
     if (provider.cacheConfig?.enabled) {
+      const storageState = provider.storageCache?.fresh
+        ? "fresh"
+        : provider.storageCache?.stale
+          ? "stale"
+          : "expired"
       const cacheStatus = provider.storageCache?.exists
-        ? `${provider.storageCache.fresh ? "fresh" : "expired"} (fetched at ${provider.storageCache.fetchedAt ?? "unknown"}, ${provider.storageCache.rawModelCount ?? 0} raw models)`
+        ? `${storageState} (fetched at ${provider.storageCache.fetchedAt ?? "unknown"}, ${provider.storageCache.rawModelCount ?? 0} raw models)`
         : "no storage cache entry"
-      lines.push(`- Cache: enabled (TTL: ${provider.cacheConfig.ttlSeconds}s) | Storage: ${cacheStatus}`)
+      const { ttlSeconds, staleTtlSeconds } = provider.cacheConfig
+      const stale = staleTtlSeconds !== undefined && staleTtlSeconds > ttlSeconds
+        ? `, Stale TTL: ${staleTtlSeconds}s`
+        : ""
+      lines.push(`- Cache: enabled (TTL: ${ttlSeconds}s${stale}) | Storage: ${cacheStatus}`)
     } else {
       lines.push(`- Cache: disabled`)
     }

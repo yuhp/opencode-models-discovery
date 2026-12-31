@@ -45,9 +45,10 @@ export interface RpcStatusOutput {
 
 export interface RpcCacheEntry {
   readonly providerID: string
-  readonly status: "fresh" | "expired" | "empty" | "corrupt"
+  readonly status: "fresh" | "stale" | "expired" | "empty" | "corrupt"
   readonly fetchedAt?: string
   readonly ttlSeconds?: number
+  readonly staleTtlSeconds?: number
   readonly modelCount?: number
 }
 
@@ -210,6 +211,7 @@ export const DiscoveryRpcDefinition = Rpc.define({
                 status: { type: "string" },
                 fetchedAt: { type: "string" },
                 ttlSeconds: { type: "number" },
+                staleTtlSeconds: { type: "number" },
                 modelCount: { type: "number" },
               },
               required: ["providerID", "status"],
