@@ -26,6 +26,7 @@ For local inference engines, self-hosted gateways, and metadata enrichment forma
 - **OpenRouter**: [OpenRouter Model Info](../configuration.md#openrouter-model-info) (`modelInfoFormat: "openrouter"`)
 - **Otari**: [Otari Model Info](../configuration.md#otari-model-info) (`modelInfoFormat: "otari"`)
 - **Rapid-MLX**: [Rapid-MLX Model Info](../configuration.md#rapid-mlx-model-info) (`modelInfoFormat: "rapid-mlx"`)
+- **Splash**: [Splash Model Info](../configuration.md#splash-model-info) (`modelInfoFormat: "splash"`)
 - **vLLM**: [vLLM Model Info](../configuration.md#vllm-model-info) (`modelInfoFormat: "vllm"`)
 
 ## Disclaimer

@@ -45,6 +45,7 @@ export enum ModelInfoFormat {
   Gproxy = 'gproxy',
   GoModel = 'gomodel',
   RapidMLX = 'rapid-mlx',
+  Splash = 'splash',
   LocalAI = 'localai',
   LiteLLMInline = 'litellm-inline',
 }

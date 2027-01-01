@@ -134,6 +134,7 @@ Supported plugin options under provider.<id>.options.modelsDiscovery:
 - modelInfoFormat="otari": read token limits, base token and cache prices, modalities, tools, and reasoning efforts from the Otari model list
 - modelInfoFormat="gomodel": read GoModel's inline /v1/models metadata block for limits, capabilities, and pricing without another request
 - modelInfoFormat="rapid-mlx": read Rapid-MLX's inline /v1/models max_model_len, capabilities, and reasoning_parser fields for limits, vision, tool calling, and reasoning without another request
+- modelInfoFormat="splash": read Splash's inline /v1/models context, modalities, vision, and reasoning efforts without another request; ignores its byte/pixel/page limits object
 - modelInfoFormat="ollama": discover through the normal /v1/models endpoint, then read per-model context length and capabilities from Ollama's native POST /api/show endpoint
 - modelInfoFormat="localai": discover through the normal /v1/models endpoint, then read context_size, declared modalities, and chat/vision capability flags from LocalAI's /v1/models/capabilities listing in a single request
 - filterNonChat: when LiteLLM model info is available, skip non-chat models by default
@@ -171,6 +172,7 @@ Recommended defaults:
 - use modelInfoFormat="otari" with endpoint="/api/v1/models" for hosted Otari. Its token prices are already per million tokens.
 - use modelInfoFormat="gomodel" for GoModel gateways; reads the inline /v1/models metadata block and does not require models.vllm_discovery_compat or modelInfoEndpoint
 - use modelInfoFormat="rapid-mlx" for Rapid-MLX servers on Apple Silicon; reads inline /v1/models fields and does not require modelInfoEndpoint
+- use modelInfoFormat="splash" for Inco AI's Splash servers; reads inline /v1/models fields and does not require modelInfoEndpoint
 - use modelInfoFormat="ollama" for Ollama providers that expose the native /api/show endpoint; it makes one POST per discovered model, keeps going when individual models fail, and does not require modelInfoEndpoint unless Ollama is behind a non-standard path or proxy
 - use modelInfoFormat="localai" for LocalAI providers; it reads the whole /v1/models/capabilities listing in one request and does not require modelInfoEndpoint unless LocalAI is behind a non-standard path or proxy
 - configure caching only when the user requests it; it is disabled by default

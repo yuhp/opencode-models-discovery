@@ -20,6 +20,7 @@ const INLINE_MODEL_INFO_FORMATS = new Set<ModelInfoFormat>([
   ModelInfoFormat.Otari,
   ModelInfoFormat.GoModel,
   ModelInfoFormat.RapidMLX,
+  ModelInfoFormat.Splash,
 ])
 
 export interface ModelInfoResolutionOptions {
