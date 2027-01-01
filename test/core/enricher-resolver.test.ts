@@ -39,6 +39,7 @@ describe('shared enricher resolver', () => {
     [ModelInfoFormat.VLLM, { max_model_len: 8_192 }],
     [ModelInfoFormat.LlamaSwap, { context_length: 8_192 }],
     [ModelInfoFormat.OmniRoute, { context_length: 8_192 }],
+    [ModelInfoFormat.NineRouter, { context_length: 8_192, max_completion_tokens: 4_096 }],
     [ModelInfoFormat.OpenRouter, { context_length: 8_192 }],
     [ModelInfoFormat.Otari, { context_window: 8_192 }],
     [ModelInfoFormat.GoModel, { metadata: { context_window: 8_192 } }],

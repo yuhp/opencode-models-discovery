@@ -130,6 +130,7 @@ Supported plugin options under provider.<id>.options.modelsDiscovery:
 - modelInfoFormat="lmstudio": discover callable models through the normal /v1/models endpoint, then enrich exact model-id matches from LM Studio's /api/v1/models inventory
 - modelInfoFormat="llama-swap": read llama-swap's inline /v1/models context, modalities, and function-calling metadata without another request
 - modelInfoFormat="omniroute": read OmniRoute's documented inline /v1/models limits, modalities, and capabilities without another request
+- modelInfoFormat="9router": read 9router's inline /v1/models limits, modalities, and capabilities, including combos, without another request
 - modelInfoFormat="openrouter": read OpenRouter's inline /v1/models limits, modalities, pricing, capabilities, and reasoning metadata without another request
 - modelInfoFormat="otari": read token limits, base token and cache prices, modalities, tools, and reasoning efforts from the Otari model list
 - modelInfoFormat="gomodel": read GoModel's inline /v1/models metadata block for limits, capabilities, and pricing without another request
@@ -167,6 +168,7 @@ Recommended defaults:
 - use modelInfoFormat="lmstudio" for LM Studio REST metadata enrichment; set modelInfoEndpoint only when LM Studio uses another inventory path
 - use modelInfoFormat="llama-swap" only for llama-swap /v1/models responses; it is an explicit inline-metadata format and does not make another request
 - use modelInfoFormat="omniroute" only for OmniRoute's documented /v1/models response; it is an explicit inline-metadata format and does not make another request
+- use modelInfoFormat="9router" for 9router gateways; inline metadata requires no modelInfoEndpoint
 - use modelInfoFormat="openrouter" only for OpenRouter's /v1/models response; it is an explicit inline-metadata format and does not make another request
 - use modelInfoFormat="otari" with endpoint="/api/v1/models" for hosted Otari. Its token prices are already per million tokens.
 - use modelInfoFormat="gomodel" for GoModel gateways; reads the inline /v1/models metadata block and does not require models.vllm_discovery_compat or modelInfoEndpoint

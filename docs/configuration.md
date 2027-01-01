@@ -102,7 +102,7 @@ Accepted `identityToken` values are `"access"` (default) and `"id"` (`credential
 
 The V2 adapter does not use the V1 persisted disk-cache format or V1 XDG auth-store fallback. V2 caching is disabled by default. When `modelsDiscovery.cache.enabled` is `true`, V2 stores the raw model-list response and enrichment results through the host-provided `ctx.storage` API. `ttlSeconds` defaults to `86400` seconds (24 hours). The `models_discovery_status` tool accepts `rawCache: true` to include cached raw models and enrichments in its report. The V2 adapter also provides the native TUI commands `/models-discovery-refresh` and `/models-discovery-console`, plus the `models_discovery_refresh` and `models_discovery_status` agent tools. `/models-discovery-console` opens a unified console for browsing Providers → models → structured model metadata and for inspecting or clearing caches. Use `/models-discovery-console status --provider hyy` to filter the browser to one Provider. Per-model overrides use the `overrides:<providerID>:<modelID>` storage namespace and are independent from discovery cache clearing. After rebuilding a local plugin, restart the OpenCode v2 background service with `opencode service restart`.
 
-On a V2 cache hit, Bifrost, vLLM, llama-swap, OmniRoute, OpenRouter, Otari, GoModel, and Rapid-MLX reapply their inline metadata parsers to the cached model list using the current discovery settings. Formats that use a separate metadata source reuse their saved enrichment results.
+On a V2 cache hit, Bifrost, vLLM, llama-swap, OmniRoute, 9router, OpenRouter, Otari, GoModel, and Rapid-MLX reapply their inline metadata parsers to the cached model list using the current discovery settings. Formats that use a separate metadata source reuse their saved enrichment results.
 
 ### Hot-reloading and Deleting Settings in OpenCode v2
 
@@ -164,7 +164,7 @@ Each provider can configure discovery behavior through `provider.<name>.options.
 | `provider.<name>.options.modelsDiscovery.endpoint` | `string` | Provider-specific models endpoint as an origin-relative path beginning with `/`. Defaults to `/v1/models` |
 | `provider.<name>.options.modelsDiscovery.timeoutMs` | positive finite `number` | Per-request timeout for the provider's models and provider-specific metadata endpoints. Defaults to `3000` |
 | `provider.<name>.options.modelsDiscovery.modelInfoEndpoint` | `string` | Override a format-specific metadata endpoint as an origin-relative path or complete URL. Defaults to `/v1/model/info` for `"litellm"` and `"litellm-inline"`, `/api/v1/models` for `"lmstudio"`, `/v1/models/capabilities` for `"localai"`, and `/api/show` for `"ollama"`; for `"aiproxy"`, it overrides the models.dev fallback URL. For `"cliproxyapi"`, set a same-origin endpoint with `client_version` to fetch the [Codex catalog](#cliproxyapi-model-info) |
-| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gomodel"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, `"otari"`, `"rapid-mlx"`, and `"ollama"` |
+| `provider.<name>.options.modelsDiscovery.modelInfoFormat` | `string` | Model info response format. Currently supports `"9router"`, `"aiproxy"`, `"bifrost"`, `"cliproxyapi"`, `"gomodel"`, `"gproxy"`, `"litellm"`, `"litellm-inline"`, `"localai"`, `"models.dev"`, `"vllm"`, `"lmstudio"`, `"llama-swap"`, `"omniroute"`, `"openrouter"`, `"otari"`, `"rapid-mlx"`, and `"ollama"` |
 | `provider.<name>.options.modelsDiscovery.modelInfoAliases` | `Record<string, string>` | Maps a discovered model id to the models.dev catalog key that describes it, for `"models.dev"`, `"aiproxy"`, and `"cliproxyapi"`. Use when a provider exposes renamed or plan-specific ids. Keys and values must be non-empty strings; invalid entries are rejected by the v1 hook validator and ignored by the v2 parser |
 | `provider.<name>.options.modelsDiscovery.filterNonChat` | `boolean` | When model info is available, skip models whose `model_info.mode` is not `chat`. Defaults to `true` |
 | `provider.<name>.options.modelsDiscovery.models.includeRegex` | `string[]` | Shortcut regex allow-list for discovered model ids only |
@@ -420,6 +420,7 @@ The plugin currently supports the following model info formats:
 | `"lmstudio"` | LM Studio 0.4.0+ `/api/v1/models` inventory | No | Uses `/api/v1/models` by default; set `modelInfoEndpoint` for another path |
 | `"llama-swap"` | Fields in llama-swap's `/v1/models` response | No | Reads inline context, modalities, function-calling, and reasoning-effort metadata when present |
 | `"omniroute"` | Fields in OmniRoute's `/v1/models` response | No | Reads inline limits (`context_length`, falling back to the `max_input_tokens` window), modalities, and capabilities when present; skips non-`chat` `mode` entries when `filterNonChat` is enabled |
+| `"9router"` | Fields in 9router's `/v1/models` response | No | Reads inline limits, combo metadata, modalities, tool calling, and reasoning levels |
 | `"openrouter"` | Fields in OpenRouter's `/v1/models` response | No | Reads OpenRouter inline limits, modalities, pricing, capabilities, and reasoning metadata when present |
 | `"otari"` | Fields in Otari's `/api/v1/models` response | No | Reads token limits, base token and cache prices, modalities, tools, and reasoning efforts |
 | `"ollama"` | Ollama's `/api/show` per-model endpoint | No | Uses `/api/show` by default; makes one POST per discovered model id; set `modelInfoEndpoint` for another path or a proxy URL |
@@ -540,6 +541,29 @@ When `filterNonChat` is enabled, a model whose inline `mode` field is a non-empt
 When OmniRoute advertises service-tier metadata through `capabilities.service_tiers`, `service_tiers`, or `additional_speed_tiers`, supported tiers become OpenCode variants with request-body overlays. `priority` and `fast` are normalized to a `fast` variant that sends `service_tier: "fast"`; `flex` becomes a `flex` variant. Reasoning-effort variants remain available alongside service-tier variants. Missing or malformed metadata is left unset.
 
 This format is intentionally explicit because these fields are OmniRoute extensions to the generic OpenAI-compatible model-list response. For the most complete OmniRoute integration, including dynamic provider support, use OmniRoute's official `@omniroute/opencode-plugin`.
+
+### 9router Model Info
+
+Use `modelInfoFormat: "9router"` to read inline `/v1/models` metadata from a 9router gateway, including combo models. No separate metadata endpoint or external catalog is required.
+
+```json
+{
+  "providers": {
+    "9router": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://gateway.example.com/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "9router"
+        }
+      }
+    }
+  }
+}
+```
+
+The adapter reads `context_length` and `max_completion_tokens`, falling back to `capabilities.contextWindow` and `capabilities.maxOutput`. It maps vision, audio, video, PDF, and image/audio output flags, tool calling and reasoning. Supported `thinking_levels` become reasoning-effort variants. Unknown levels and malformed metadata are ignored. V1 uses the same format under `provider.<name>.options.modelsDiscovery`.
 
 ### OpenRouter Model Info
 

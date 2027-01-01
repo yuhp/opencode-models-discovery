@@ -39,6 +39,7 @@ export enum ModelInfoFormat {
   LMStudio = 'lmstudio',
   LlamaSwap = 'llama-swap',
   OmniRoute = 'omniroute',
+  NineRouter = '9router',
   OpenRouter = 'openrouter',
   Otari = 'otari',
   Ollama = 'ollama',

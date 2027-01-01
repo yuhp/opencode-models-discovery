@@ -4,6 +4,7 @@ import { createLMStudioEnricher } from './lmstudio'
 import { createLlamaSwapEnricher } from './llamaswap'
 import { createModelsDevEnricher } from './models-dev'
 import { createOmniRouteEnricher } from './omniroute'
+import { create9RouterEnricher } from './9router'
 import { createVLLMEnricher } from './vllm'
 import { createAIProxyEnricher } from './aiproxy'
 import { createOpenRouterEnricher } from './openrouter'
@@ -31,6 +32,7 @@ const MODEL_ENRICHERS: Partial<Record<ModelInfoFormat, ModelEnricherFactory>> = 
   [ModelInfoFormat.VLLM]: (data) => createVLLMEnricher(data),
   [ModelInfoFormat.LlamaSwap]: (data) => createLlamaSwapEnricher(data),
   [ModelInfoFormat.OmniRoute]: (data) => createOmniRouteEnricher(data),
+  [ModelInfoFormat.NineRouter]: () => create9RouterEnricher(),
   [ModelInfoFormat.LMStudio]: (data) => createLMStudioEnricher(data),
   [ModelInfoFormat.LiteLLM]: (data) => createLiteLLMEnricher(data),
   [ModelInfoFormat.LiteLLMInline]: (data) => createLiteLLMInlineEnricher(data),

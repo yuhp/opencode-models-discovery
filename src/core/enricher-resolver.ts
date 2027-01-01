@@ -16,6 +16,7 @@ const INLINE_MODEL_INFO_FORMATS = new Set<ModelInfoFormat>([
   ModelInfoFormat.VLLM,
   ModelInfoFormat.LlamaSwap,
   ModelInfoFormat.OmniRoute,
+  ModelInfoFormat.NineRouter,
   ModelInfoFormat.OpenRouter,
   ModelInfoFormat.Otari,
   ModelInfoFormat.GoModel,

@@ -17,6 +17,7 @@ describe('JSON config struct parsing', () => {
     { json: '{"modelInfoFormat":"rapid-mlx"}', expected: true },
     { json: '{"modelInfoFormat":"llama-swap"}', expected: true },
     { json: '{"modelInfoFormat":"omniroute"}', expected: true },
+    { json: '{"modelInfoFormat":"9router"}', expected: true },
     { json: '{"modelInfoFormat":"ollama"}', expected: true },
     { json: '{"modelInfoFormat":"bogus"}', expected: false },
   ])('handles modelInfoFormat=$json', ({ json, expected }) => {
